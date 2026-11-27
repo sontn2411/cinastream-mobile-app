@@ -1,6 +1,10 @@
 package com.playflim.ttrg
 
+import android.content.pm.ActivityInfo
 import android.os.StatFs
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import kotlinx.coroutines.*
@@ -78,6 +82,43 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
   fun excludeFromBackup(path: String, promise: Promise) {
     // No-op on Android
     promise.resolve(null)
+  }
+
+  @ReactMethod
+  fun setOrientation(mode: String) {
+    UiThreadUtil.runOnUiThread {
+      val activity = reactContext.currentActivity ?: return@runOnUiThread
+      activity.requestedOrientation = when (mode) {
+        "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      }
+      applyImmersive(activity, mode == "landscape")
+    }
+  }
+
+  @ReactMethod
+  fun setImmersive(enabled: Boolean) {
+    UiThreadUtil.runOnUiThread {
+      val activity = reactContext.currentActivity ?: return@runOnUiThread
+      applyImmersive(activity, enabled)
+    }
+  }
+
+  private fun applyImmersive(activity: android.app.Activity, enabled: Boolean) {
+    try {
+      val window = activity.window ?: return
+      val controller = WindowCompat.getInsetsController(window, window.decorView)
+      if (enabled) {
+        controller.systemBarsBehavior =
+          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+      } else {
+        controller.show(WindowInsetsCompat.Type.systemBars())
+      }
+    } catch (_: Throwable) {
+      // Non-fatal
+    }
   }
 
   @ReactMethod

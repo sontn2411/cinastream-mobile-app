@@ -1,11 +1,14 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Pressable,
   ScrollView,
   Share,
+  StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -29,6 +32,7 @@ import { EpisodeSelector } from '../components/EpisodeSelector';
 import { COLORS } from '../constants/colors';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { fetchMovieDetail } from '../services/movieApi';
+import { setImmersiveMode, setScreenOrientation } from '../services/ttrgNative';
 import {
   buildDownloadId,
   StartDownloadPayload,
@@ -83,7 +87,61 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
     localUri,
   } = route.params;
   const { width, isTablet, rs } = useResponsive();
+  const { height: windowHeight } = useWindowDimensions();
+  const isLandscape = width > windowHeight;
   const insets = useSafeAreaInsets();
+  const orientationResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
+  // Sync immersive system bars with landscape orientation & restore on unmount
+  useEffect(() => {
+    setImmersiveMode(isLandscape);
+  }, [isLandscape]);
+
+  useEffect(() => {
+    return () => {
+      if (orientationResetTimerRef.current) {
+        clearTimeout(orientationResetTimerRef.current);
+      }
+      setImmersiveMode(false);
+      setScreenOrientation('auto');
+    };
+  }, []);
+
+  const exitLandscapeSmoothly = useCallback(() => {
+    if (orientationResetTimerRef.current) {
+      clearTimeout(orientationResetTimerRef.current);
+    }
+    setScreenOrientation('portrait');
+    // Release lock after 1.5s so natural auto-rotate works again like YouTube
+    orientationResetTimerRef.current = setTimeout(() => {
+      setScreenOrientation('auto');
+    }, 1500);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isLandscape) {
+      exitLandscapeSmoothly();
+    } else {
+      if (orientationResetTimerRef.current) {
+        clearTimeout(orientationResetTimerRef.current);
+      }
+      setScreenOrientation('landscape');
+    }
+  }, [isLandscape, exitLandscapeSmoothly]);
+
+  // Android hardware back exits landscape fullscreen first (like YouTube)
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isLandscape) {
+        exitLandscapeSmoothly();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isLandscape, exitLandscapeSmoothly]);
 
   const historyItem = useMemo(
     () => useHistoryStore.getState().getHistoryItem(slug),
@@ -557,7 +615,9 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
     startBatchDownloads,
   ]);
 
-  const playerHeight = Math.round(width * (isTablet ? 0.48 : 0.5625));
+  const playerHeight = isLandscape
+    ? windowHeight
+    : Math.round(width * (isTablet ? 0.48 : 0.5625));
   const localPosterPath = useMemo(
     () =>
       currentEpisodeDownload?.localPosterPath ||
@@ -592,8 +652,15 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
     currentEpisodeDownload?.status === 'paused';
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      {/* 1. Khung Video Player 16:9 cố định ở đầu màn hình */}
+    <View
+      style={[
+        styles.container,
+        { paddingTop: isLandscape ? 0 : insets.top },
+        isLandscape && { backgroundColor: COLORS.playerBg },
+      ]}
+    >
+      <StatusBar hidden={isLandscape} />
+      {/* 1. Khung Video Player: 16:9 khi dọc, toàn màn hình khi xoay ngang như YouTube */}
       <VideoPlayer
         uri={playbackUri}
         backdropUri={backdropUri}
@@ -602,14 +669,23 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
         started={hasStarted}
         playing={isPlaying}
         initialTime={episodeInitialTime}
+        isFullscreen={isLandscape}
+        onToggleFullscreen={handleToggleFullscreen}
         onProgressUpdate={handleProgressUpdate}
         onStart={handleStartPlay}
         onTogglePlay={handleTogglePlay}
-        onBack={handleBack}
+        onBack={() => {
+          if (isLandscape) {
+            exitLandscapeSmoothly();
+          } else {
+            handleBack();
+          }
+        }}
         onEnd={handleEnd}
       />
 
-      {/* 2. Phần thông tin chi tiết & chọn tập cuộn bên dưới */}
+      {/* 2. Phần thông tin chi tiết & chọn tập (ẩn khi đang xem toàn màn hình ngang) */}
+      {!isLandscape && (
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
@@ -935,6 +1011,7 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
           ) : null}
         </View>
       </ScrollView>
+      )}
 
       {/* Modal chọn tập tải về cho Phim Bộ */}
       <DownloadPickerModal

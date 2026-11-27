@@ -73,7 +73,11 @@ export default function AppNavigator() {
           component={LocalVideoPlayerScreen}
           options={{ orientation: 'all' }}
         />
-        <Stack.Screen name="MovieDetail" component={MovieDetailScreen} />
+        <Stack.Screen
+          name="MovieDetail"
+          component={MovieDetailScreen}
+          options={{ orientation: 'all' }}
+        />
       </Stack.Navigator>
     </NavigationContainer>
   );

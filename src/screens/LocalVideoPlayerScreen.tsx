@@ -1,15 +1,16 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AlertCircle, ArrowLeft } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, Maximize, Minimize } from 'lucide-react-native';
 import Video from 'react-native-video';
 import { COLORS } from '../constants/colors';
 import { RootStackParamList } from '../navigation/AppNavigator';
@@ -18,6 +19,7 @@ import {
   FB_REQUEST_HEADERS,
   isAllowedFacebookVideoStreamUrl,
 } from '../services/facebookDownloader';
+import { setImmersiveMode, setScreenOrientation } from '../services/ttrgNative';
 import { useResponsive } from '../utils/responsive';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'LocalVideoPlayer'>;
@@ -26,8 +28,22 @@ export default function LocalVideoPlayerScreen({ route, navigation }: Props) {
   const { title, uri } = route.params;
   const insets = useSafeAreaInsets();
   const { rs } = useResponsive();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setImmersiveMode(true);
+    return () => {
+      setImmersiveMode(false);
+      setScreenOrientation('auto');
+    };
+  }, []);
+
+  const handleToggleRotate = useCallback(() => {
+    setScreenOrientation(isLandscape ? 'portrait' : 'landscape');
+  }, [isLandscape]);
 
   // Memoize & validate source object reference so react-native-video does not reload or access unauthorized paths
   const videoSource = useMemo(() => {
@@ -141,10 +157,27 @@ export default function LocalVideoPlayerScreen({ route, navigation }: Props) {
 
         <Text
           numberOfLines={1}
-          style={[styles.title, { fontSize: rs(15), marginLeft: rs(12) }]}
+          style={[styles.title, { fontSize: rs(15), marginLeft: rs(12), marginRight: rs(8) }]}
         >
           {title}
         </Text>
+
+        <Pressable
+          onPress={handleToggleRotate}
+          hitSlop={10}
+          style={[
+            styles.backBtn,
+            { width: rs(38), height: rs(38), borderRadius: rs(19) },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Xoay màn hình"
+        >
+          {isLandscape ? (
+            <Minimize color="#FFFFFF" size={rs(18)} />
+          ) : (
+            <Maximize color="#FFFFFF" size={rs(18)} />
+          )}
+        </Pressable>
       </View>
     </View>
   );

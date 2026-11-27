@@ -32,6 +32,8 @@ interface Props {
   started: boolean;
   playing: boolean;
   initialTime?: number;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onProgressUpdate?: (currentTime: number, duration: number) => void;
   onStart: () => void;
   onTogglePlay: () => void;
@@ -61,6 +63,8 @@ function VideoPlayer({
   started,
   playing,
   initialTime,
+  isFullscreen,
+  onToggleFullscreen,
   onProgressUpdate,
   onStart,
   onTogglePlay,
@@ -171,7 +175,13 @@ function VideoPlayer({
     }
   }, []);
 
+  const effectiveFullscreen = isFullscreen ?? fullscreen;
+
   const handleToggleFullscreen = useCallback(() => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+      return;
+    }
     if (fullscreen) {
       videoRef.current?.dismissFullscreenPlayer();
       setFullscreen(false);
@@ -179,7 +189,7 @@ function VideoPlayer({
       videoRef.current?.presentFullscreenPlayer();
       setFullscreen(true);
     }
-  }, [fullscreen]);
+  }, [fullscreen, onToggleFullscreen]);
 
   const handleMainPress = useCallback(() => {
     if (error) {
@@ -429,7 +439,7 @@ function VideoPlayer({
                   hitSlop={10}
                   accessibilityLabel="Toàn màn hình"
                   style={{ padding: rs(4) }}>
-                  {fullscreen ? (
+                  {effectiveFullscreen ? (
                     <Minimize color="#FFFFFF" size={rs(18)} />
                   ) : (
                     <Maximize color="#FFFFFF" size={rs(18)} />

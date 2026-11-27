@@ -8,6 +8,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -16,6 +17,8 @@ import {
   AlertCircle,
   ArrowLeft,
   List,
+  Maximize,
+  Minimize,
   SkipBack,
   SkipForward,
   X,
@@ -27,6 +30,7 @@ import Video, {
 } from 'react-native-video';
 import { COLORS } from '../constants/colors';
 import { RootStackParamList } from '../navigation/AppNavigator';
+import { setImmersiveMode, setScreenOrientation } from '../services/ttrgNative';
 import { showAppAlert } from '../store/useDialogStore';
 import { useTutienhoiDownloadStore } from '../store/useTutienhoiDownloadStore';
 import { useResponsive } from '../utils/responsive';
@@ -47,7 +51,21 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
   const { partId } = route.params;
   const insets = useSafeAreaInsets();
   const { rs } = useResponsive();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
   const videoRef = useRef<VideoRef>(null);
+
+  useEffect(() => {
+    setImmersiveMode(true);
+    return () => {
+      setImmersiveMode(false);
+      setScreenOrientation('auto');
+    };
+  }, []);
+
+  const handleToggleRotate = useCallback(() => {
+    setScreenOrientation(isLandscape ? 'portrait' : 'landscape');
+  }, [isLandscape]);
 
   const part = useTutienhoiDownloadStore(s => s.parts[partId]);
   const allParts = useTutienhoiDownloadStore(s => s.parts);
@@ -351,6 +369,22 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
           ]}
         >
           <SkipForward color="#FFF" size={rs(16)} />
+        </Pressable>
+
+        <Pressable
+          onPress={handleToggleRotate}
+          hitSlop={8}
+          style={[
+            styles.overlayBtn,
+            { width: rs(34), height: rs(34), borderRadius: rs(17) },
+          ]}
+          accessibilityLabel="Xoay màn hình"
+        >
+          {isLandscape ? (
+            <Minimize color="#FFF" size={rs(15)} />
+          ) : (
+            <Maximize color="#FFF" size={rs(15)} />
+          )}
         </Pressable>
 
         <Pressable

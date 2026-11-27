@@ -43,6 +43,8 @@ interface NativeTtrgDownloaderInterface {
   cancelBatch(taskId: string): Promise<void>;
   getFreeDiskSpaceBytes(): Promise<number>;
   excludeFromBackup(path: string): Promise<void>;
+  setOrientation?(mode: 'portrait' | 'landscape' | 'auto'): void;
+  setImmersive?(enabled: boolean): void;
 }
 
 const NativeTtrgDownloader: NativeTtrgDownloaderInterface | undefined =
@@ -90,4 +92,22 @@ export function subscribeTtrgProgress(
 ): EmitterSubscription | null {
   if (!eventEmitter) return null;
   return eventEmitter.addListener('TtrgDownloadProgress', listener);
+}
+
+export function setScreenOrientation(
+  mode: 'portrait' | 'landscape' | 'auto',
+): void {
+  try {
+    NativeTtrgDownloader?.setOrientation?.(mode);
+  } catch {
+    // Ignore on platforms without native orientation helper
+  }
+}
+
+export function setImmersiveMode(enabled: boolean): void {
+  try {
+    NativeTtrgDownloader?.setImmersive?.(enabled);
+  } catch {
+    // Ignore
+  }
 }

@@ -2,6 +2,7 @@ import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Pause, Play, RotateCcw, Trash2 } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
+import { extractResolutionTag } from '../services/localHlsBuilder';
 import {
   TutienhoiDownloadedMovie,
   TutienhoiDownloadPart,
@@ -43,57 +44,30 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
   const { movie, parts, totalBytes } = group;
 
   return (
-    <View
-      style={[
-        styles.movieCard,
-        { padding: rs(12), borderRadius: rs(18) },
-      ]}
-    >
+    <View style={[styles.movieCard, { padding: rs(12), borderRadius: rs(18) }]}>
       {/* Movie Header */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: rs(12),
-          marginBottom: rs(10),
-        }}
-      >
+      <View style={[styles.movieHeaderRow, { gap: rs(12), marginBottom: rs(10) }]}>
         {movie.localPosterUri || movie.posterUrl ? (
           <Image
             source={{ uri: movie.localPosterUri || movie.posterUrl! }}
-            style={{
-              width: rs(52),
-              height: rs(72),
-              borderRadius: rs(10),
-              backgroundColor: '#EEE',
-            }}
+            style={[
+              styles.posterImage,
+              { width: rs(52), height: rs(72), borderRadius: rs(10) },
+            ]}
           />
         ) : null}
-        <View style={{ flex: 1 }}>
-          <Text
-            numberOfLines={2}
-            style={{ color: COLORS.ink, fontSize: rs(15), fontWeight: '900' }}
-          >
+        <View style={styles.flexOne}>
+          <Text numberOfLines={2} style={[styles.movieTitle, { fontSize: rs(15) }]}>
             {movie.title}
           </Text>
-          <Text
-            style={{
-              color: COLORS.inkSoft,
-              fontSize: rs(12),
-              marginTop: rs(4),
-              fontWeight: '600',
-            }}
-          >
+          <Text style={[styles.movieMeta, { fontSize: rs(12), marginTop: rs(4) }]}>
             {parts.length} phần · {formatBytes(totalBytes)}
           </Text>
         </View>
         <Pressable
           onPress={() => onDeleteMovie(movie)}
           hitSlop={8}
-          style={[
-            styles.deleteMovieBtn,
-            { padding: rs(8), borderRadius: rs(10) },
-          ]}
+          style={[styles.deleteMovieBtn, { padding: rs(8), borderRadius: rs(10) }]}
         >
           <Trash2 color={COLORS.danger} size={rs(18)} />
         </Pressable>
@@ -102,7 +76,7 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
       {/* Parts List */}
       <View style={{ gap: rs(8) }}>
         {parts.map(part => {
-          const resTag = part.resolution.includes('480') ? '480p' : '1080p';
+          const resTag = extractResolutionTag(part.resolution);
           const epLabel =
             part.fromEp === part.toEp
               ? `Tập ${part.fromEp}`
@@ -113,40 +87,20 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
             part.status === 'paused' ||
             part.status === 'failed' ||
             part.status === 'needs_redownload';
+          const isError =
+            part.status === 'failed' || part.status === 'needs_redownload';
 
           return (
             <View
               key={part.id}
-              style={[
-                styles.partCard,
-                { padding: rs(10), borderRadius: rs(14) },
-              ]}
+              style={[styles.partCard, { padding: rs(10), borderRadius: rs(14) }]}
             >
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <View style={{ flex: 1, marginRight: rs(8) }}>
-                  <Text
-                    style={{
-                      color: COLORS.ink,
-                      fontSize: rs(13),
-                      fontWeight: '800',
-                    }}
-                  >
+              <View style={styles.partTopRow}>
+                <View style={[styles.flexOne, { marginRight: rs(8) }]}>
+                  <Text style={[styles.partTitle, { fontSize: rs(13) }]}>
                     {epLabel} · {resTag}
                   </Text>
-                  <Text
-                    style={{
-                      color: COLORS.inkSoft,
-                      fontSize: rs(11),
-                      marginTop: rs(2),
-                      fontWeight: '600',
-                    }}
-                  >
+                  <Text style={[styles.partSubtitle, { fontSize: rs(11), marginTop: rs(2) }]}>
                     {part.voiceLabel} ·{' '}
                     {isCompleted
                       ? `${formatBytes(part.bytesWritten)} · Đã xong`
@@ -160,13 +114,7 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
                   </Text>
                 </View>
 
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: rs(6),
-                  }}
-                >
+                <View style={[styles.actionsRow, { gap: rs(6) }]}>
                   {isCompleted && (
                     <Pressable
                       onPress={() => onPlayPart(part)}
@@ -185,13 +133,7 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
                         fill="#FFF"
                         style={{ marginRight: rs(4) }}
                       />
-                      <Text
-                        style={{
-                          color: '#FFF',
-                          fontSize: rs(12),
-                          fontWeight: '800',
-                        }}
-                      >
+                      <Text style={[styles.playBtnText, { fontSize: rs(12) }]}>
                         Xem
                       </Text>
                     </Pressable>
@@ -200,10 +142,7 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
                   {isDownloading && (
                     <Pressable
                       onPress={() => onPausePart(part.id)}
-                      style={[
-                        styles.ctrlBtn,
-                        { padding: rs(8), borderRadius: rs(10) },
-                      ]}
+                      style={[styles.ctrlBtn, { padding: rs(8), borderRadius: rs(10) }]}
                     >
                       <Pause color={COLORS.ink} size={rs(15)} />
                     </Pressable>
@@ -214,11 +153,8 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
                       onPress={() => onResumePart(part.id)}
                       style={[
                         styles.ctrlBtn,
-                        {
-                          padding: rs(8),
-                          borderRadius: rs(10),
-                          backgroundColor: COLORS.secondarySoft,
-                        },
+                        styles.resumeBtn,
+                        { padding: rs(8), borderRadius: rs(10) },
                       ]}
                     >
                       <RotateCcw color={COLORS.secondaryDark} size={rs(15)} />
@@ -227,10 +163,7 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
 
                   <Pressable
                     onPress={() => onDeletePart(part)}
-                    style={[
-                      styles.ctrlBtn,
-                      { padding: rs(8), borderRadius: rs(10) },
-                    ]}
+                    style={[styles.ctrlBtn, { padding: rs(8), borderRadius: rs(10) }]}
                   >
                     <Trash2 color={COLORS.danger} size={rs(15)} />
                   </Pressable>
@@ -241,24 +174,14 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
                 <View
                   style={[
                     styles.progressTrack,
-                    {
-                      height: rs(5),
-                      borderRadius: rs(3),
-                      marginTop: rs(8),
-                    },
+                    { height: rs(5), borderRadius: rs(3), marginTop: rs(8) },
                   ]}
                 >
                   <View
-                    style={{
-                      width: `${part.progress}%`,
-                      height: rs(5),
-                      borderRadius: rs(3),
-                      backgroundColor:
-                        part.status === 'failed' ||
-                        part.status === 'needs_redownload'
-                          ? COLORS.danger
-                          : COLORS.primary,
-                    }}
+                    style={[
+                      isError ? styles.progressError : styles.progressNormal,
+                      { width: `${part.progress}%`, height: rs(5), borderRadius: rs(3) },
+                    ]}
                   />
                 </View>
               )}
@@ -271,12 +194,30 @@ export const TutienhoiMovieDownloadCard: React.FC<Props> = ({
 };
 
 const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
   movieCard: {
     backgroundColor: COLORS.card,
     borderWidth: 2,
     borderColor: COLORS.border,
     borderBottomWidth: 4,
     borderBottomColor: COLORS.borderStrong,
+  },
+  movieHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  posterImage: {
+    backgroundColor: '#EEE',
+  },
+  movieTitle: {
+    color: COLORS.ink,
+    fontWeight: '900',
+  },
+  movieMeta: {
+    color: COLORS.inkSoft,
+    fontWeight: '600',
   },
   deleteMovieBtn: {
     backgroundColor: COLORS.dangerSoft,
@@ -286,18 +227,48 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  partTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  partTitle: {
+    color: COLORS.ink,
+    fontWeight: '800',
+  },
+  partSubtitle: {
+    color: COLORS.inkSoft,
+    fontWeight: '600',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   playBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.success,
+  },
+  playBtnText: {
+    color: '#FFF',
+    fontWeight: '800',
   },
   ctrlBtn: {
     backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  resumeBtn: {
+    backgroundColor: COLORS.secondarySoft,
+  },
   progressTrack: {
     backgroundColor: '#E5E7EB',
     overflow: 'hidden',
+  },
+  progressNormal: {
+    backgroundColor: COLORS.primary,
+  },
+  progressError: {
+    backgroundColor: COLORS.danger,
   },
 });

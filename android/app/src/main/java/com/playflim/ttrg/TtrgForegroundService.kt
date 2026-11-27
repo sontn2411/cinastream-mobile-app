@@ -20,13 +20,6 @@ class TtrgForegroundService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val action = intent?.action
-    if (action == ACTION_STOP) {
-      stopForeground(STOP_FOREGROUND_REMOVE)
-      stopSelf()
-      return START_NOT_STICKY
-    }
-
     val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Đang tải phim Tu Tiên Giới"
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Đang chuẩn bị..."
     val completed = intent?.getIntExtra(EXTRA_COMPLETED, 0) ?: 0
@@ -49,11 +42,18 @@ class TtrgForegroundService : Service() {
     return START_NOT_STICKY
   }
 
+  override fun onDestroy() {
+    try {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+    } catch (_: Throwable) {
+      // Ignore
+    }
+    super.onDestroy()
+  }
+
   companion object {
     private const val CHANNEL_ID = "ttrg_download_channel"
     private const val NOTIFICATION_ID = 42001
-    private const val ACTION_UPDATE = "com.playflim.ttrg.ACTION_UPDATE"
-    private const val ACTION_STOP = "com.playflim.ttrg.ACTION_STOP"
     private const val EXTRA_TITLE = "title"
     private const val EXTRA_TEXT = "text"
     private const val EXTRA_COMPLETED = "completed"
@@ -100,7 +100,10 @@ class TtrgForegroundService : Service() {
       return builder.build()
     }
 
-    fun startOrUpdate(
+    /**
+     * Call ONCE when starting a download batch to promote the service to foreground.
+     */
+    fun start(
       context: Context,
       title: String,
       text: String,
@@ -109,7 +112,6 @@ class TtrgForegroundService : Service() {
     ) {
       try {
         val intent = Intent(context, TtrgForegroundService::class.java).apply {
-          action = ACTION_UPDATE
           putExtra(EXTRA_TITLE, title)
           putExtra(EXTRA_TEXT, text)
           putExtra(EXTRA_COMPLETED, completed)
@@ -125,9 +127,29 @@ class TtrgForegroundService : Service() {
       }
     }
 
+    /**
+     * Update progress directly via NotificationManager without re-invoking startForegroundService.
+     */
+    fun updateProgress(
+      context: Context,
+      title: String,
+      text: String,
+      completed: Int,
+      total: Int
+    ) {
+      try {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, buildNotification(context, title, text, completed, total))
+      } catch (_: Throwable) {
+        // Ignore if notifications are disabled
+      }
+    }
+
     fun stop(context: Context) {
       try {
         context.stopService(Intent(context, TtrgForegroundService::class.java))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(NOTIFICATION_ID)
       } catch (_: Throwable) {
         // Ignore
       }

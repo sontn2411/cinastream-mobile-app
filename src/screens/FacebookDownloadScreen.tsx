@@ -294,7 +294,12 @@ export default function FacebookDownloadScreen() {
           >
             <TextInput
               value={inputUrl}
-              onChangeText={setSessionInputUrl}
+              onChangeText={text => {
+                setSessionInputUrl(text);
+                if (videoInfo && text.trim() !== videoInfo.sourceUrl) {
+                  setSessionScanResult(null, null);
+                }
+              }}
               placeholder="https://www.facebook.com/reel/..."
               placeholderTextColor={COLORS.inkMuted}
               style={[styles.textInput, { fontSize: rs(14) }]}

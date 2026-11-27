@@ -257,11 +257,12 @@ export function resolveUrl(base: string, relative: string): string {
       return `${TUTIENHOI_CONFIG.ORIGIN}${relative}`;
     }
   }
-  const lastSlash = base.lastIndexOf('/');
+  const baseWithoutQuery = base.split(/[?#]/)[0];
+  const lastSlash = baseWithoutQuery.lastIndexOf('/');
   if (lastSlash === -1) {
-    return `${base}/${relative}`;
+    return `${baseWithoutQuery}/${relative}`;
   }
-  return `${base.substring(0, lastSlash + 1)}${relative}`;
+  return `${baseWithoutQuery.substring(0, lastSlash + 1)}${relative}`;
 }
 
 export function parseMasterPlaylist(
@@ -381,6 +382,7 @@ export function parseMediaPlaylist(
 // ----------------------------------------------------
 // 3. JS FALLBACK DECODER (PNG -> TTRG -> MPEG-TS)
 // ----------------------------------------------------
+/* eslint-disable no-bitwise */
 
 export function decodeSegmentToTs(bytes: Uint8Array): Uint8Array {
   if (bytes.length >= 376 && bytes[0] === 0x47 && bytes[188] === 0x47) {
@@ -521,7 +523,7 @@ export function readFirstPts(ts: Uint8Array): number | null {
           const b13 = ts[offset + 13];
           return (
             (b9 & 0x0e) * 0x20000000 +
-            ((b10 & 0xff) << 22) +
+            (b10 & 0xff) * 0x400000 +
             ((b11 & 0xfe) << 14) +
             ((b12 & 0xff) << 7) +
             ((b13 & 0xfe) >> 1)
@@ -559,13 +561,16 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
   }
   return result;
 }
+/* eslint-enable no-bitwise */
 
 export function formatTimeHours(sec: number): string {
-  const safe = Math.max(0, sec);
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = Math.floor(safe % 60);
-  const ms = Math.round((safe - Math.floor(safe)) * 1000) % 1000;
+  const totalMs = Math.round(Math.max(0, sec) * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 

@@ -833,7 +833,10 @@ export default function DownloadScreen() {
   const isMovieTab = activeTab === 'movie';
   const isTutienhoiTab = activeTab === 'tutienhoi';
   const validFbDownloads = fbDownloads.filter(
-    d => d.status === 'downloading' || (d.status === 'completed' && d.fileSize > 0),
+    d =>
+      d.status === 'downloading' ||
+      d.status === 'failed' ||
+      (d.status === 'completed' && d.fileSize > 0),
   );
   const currentCount = isMovieTab
     ? downloads.length
@@ -844,6 +847,7 @@ export default function DownloadScreen() {
   return (
     <View style={styles.container}>
       <FlatList
+        key={activeTab}
         data={
           isMovieTab
             ? (movieGroups as unknown[])

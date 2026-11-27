@@ -106,6 +106,9 @@ export function selectSegmentsForPart(
   if (!audioSegments.length) {
     audioSegments = audioMedia.segments.slice(0, 1);
   }
+  if (!audioSegments.length) {
+    throw new Error(`Không tìm thấy segment audio cho tập ${fromEp}–${toEp}`);
+  }
 
   const localEpisodes: LocalEpisodeInfo[] = partEpisodes.map(ep => ({
     no: ep.no,

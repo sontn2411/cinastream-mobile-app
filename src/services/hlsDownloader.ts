@@ -219,7 +219,8 @@ function resolveUrl(baseUrl: string, targetUrl: string): string {
     return rawCombined;
   }
   const origin = protocolMatch[1];
-  const pathParts = protocolMatch[2].split('/');
+  const [pathOnly, suffix = ''] = protocolMatch[2].split(/(?=[?#])/);
+  const pathParts = pathOnly.split('/');
   const resolvedParts: string[] = [];
   for (const part of pathParts) {
     if (!part || part === '.') {
@@ -231,7 +232,7 @@ function resolveUrl(baseUrl: string, targetUrl: string): string {
       resolvedParts.push(part);
     }
   }
-  return `${origin}/${resolvedParts.join('/')}`;
+  return `${origin}/${resolvedParts.join('/')}${suffix}`;
 }
 
 function formatQualityLabel(height?: number): string | undefined {
@@ -586,6 +587,16 @@ export async function startHlsDownloadJob(params: {
         const parsed = JSON.parse(rawJson) as ParsedHlsMetadata;
         if (parsed && Array.isArray(parsed.segments) && parsed.segments.length > 0) {
           metadata = parsed;
+          const manifestExists = await ReactNativeBlobUtil.fs.exists(
+            rawManifestFilePath,
+          );
+          if (!manifestExists && parsed.localManifestContent) {
+            await ReactNativeBlobUtil.fs.writeFile(
+              rawManifestFilePath,
+              parsed.localManifestContent,
+              'utf8',
+            );
+          }
         }
       }
     } catch {
@@ -764,7 +775,9 @@ export async function startHlsDownloadJob(params: {
       err instanceof Error ? err.message : 'Không thể tải luồng video M3U8.';
     callbacks.onFailed(msg);
   } finally {
-    activeControllers.delete(id);
+    if (activeControllers.get(id) === controller) {
+      activeControllers.delete(id);
+    }
   }
 }
 

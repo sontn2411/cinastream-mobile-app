@@ -376,20 +376,116 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
               });
             });
 
+            const isStillDownloading = () =>
+              get().parts[nextPart.id]?.status === 'downloading';
+
             try {
               const { partDir, segmentsDir } = await ensureBaseDownloadDirs(
                 nextPart.movieId,
                 nextPart.variantKey,
               );
+              if (!isStillDownloading()) continue;
 
-              let { videoMedia, audioMedia } =
-                await fetchMediaPlaylistsForPart(nextPart);
+              let videoMedia: MediaPlaylistInfo;
+              let audioMedia: MediaPlaylistInfo;
               let subtitleUrl = nextPart.subtitleUrl || null;
+              let activeEpisodes = movie.episodes;
+
+              const applyRefreshedUrls = (refreshed: Awaited<ReturnType<typeof refreshMovieStreamUrls>>) => {
+                if (refreshed.episodes && refreshed.episodes.length > 0) {
+                  activeEpisodes = refreshed.episodes;
+                }
+                set(s => {
+                  const cur = s.parts[nextPart.id];
+                  if (!cur) return s;
+                  const curMovie = s.movies[nextPart.movieId];
+                  return {
+                    movies: curMovie && refreshed.episodes?.length
+                      ? {
+                          ...s.movies,
+                          [nextPart.movieId]: {
+                            ...curMovie,
+                            mediaVersion: refreshed.mediaVersion ?? curMovie.mediaVersion,
+                            episodes: refreshed.episodes,
+                          },
+                        }
+                      : s.movies,
+                    parts: {
+                      ...s.parts,
+                      [nextPart.id]: {
+                        ...cur,
+                        hlsUrl: refreshed.hlsUrl || cur.hlsUrl,
+                        audioHlsUrl:
+                          refreshed.audioHlsUrl !== undefined
+                            ? refreshed.audioHlsUrl
+                            : cur.audioHlsUrl,
+                        subtitleUrl:
+                          refreshed.subtitleUrl !== undefined
+                            ? refreshed.subtitleUrl
+                            : cur.subtitleUrl,
+                        mediaVersion: refreshed.mediaVersion ?? cur.mediaVersion,
+                      },
+                    },
+                  };
+                });
+              };
+
+              try {
+                const fetched = await fetchMediaPlaylistsForPart(nextPart);
+                videoMedia = fetched.videoMedia;
+                audioMedia = fetched.audioMedia;
+              } catch (fetchErr: any) {
+                const status = fetchErr?.response?.status;
+                if (status === 403 || status === 404 || status === 410) {
+                  const refreshed = await refreshMovieStreamUrls({
+                    pageUrl: movie.pageUrl,
+                    expectedMediaVersion: nextPart.mediaVersion,
+                    resolution: nextPart.resolution,
+                    audioTrackId: nextPart.audioTrackId,
+                    audioName: nextPart.audioName,
+                    mode: nextPart.mode,
+                    userAgent: nextPart.userAgent,
+                  });
+                  if (!isStillDownloading()) continue;
+                  if (!refreshed.ok) {
+                    if (refreshed.versionChanged) {
+                      set(s => {
+                        const cur = s.parts[nextPart.id];
+                        if (!cur) return s;
+                        return {
+                          parts: {
+                            ...s.parts,
+                            [nextPart.id]: {
+                              ...cur,
+                              status: 'needs_redownload',
+                              error: refreshed.message,
+                            },
+                          },
+                        };
+                      });
+                      continue;
+                    }
+                    throw new Error(
+                      refreshed.message || 'Link playlist đã hết hạn và không thể làm mới.',
+                    );
+                  }
+                  videoMedia = refreshed.videoMedia!;
+                  audioMedia = refreshed.audioMedia!;
+                  if (refreshed.subtitleUrl !== undefined) {
+                    subtitleUrl = refreshed.subtitleUrl;
+                  }
+                  applyRefreshedUrls(refreshed);
+                } else {
+                  throw fetchErr;
+                }
+              }
+
+              if (!isStillDownloading()) continue;
 
               let selection = selectSegmentsForPart(
                 videoMedia,
                 audioMedia,
-                movie.episodes,
+                activeEpisodes,
                 nextPart.fromEp,
                 nextPart.toEp,
               );
@@ -428,15 +524,21 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                 selection.audioSegments,
               );
 
-              set(s => ({
-                parts: {
-                  ...s.parts,
-                  [nextPart.id]: {
-                    ...s.parts[nextPart.id],
-                    totalCount: batchJobs.length,
+              set(s => {
+                const cur = s.parts[nextPart.id];
+                if (!cur || cur.status !== 'downloading') return s;
+                return {
+                  parts: {
+                    ...s.parts,
+                    [nextPart.id]: {
+                      ...cur,
+                      totalCount: batchJobs.length,
+                    },
                   },
-                },
-              }));
+                };
+              });
+
+              if (!isStillDownloading()) continue;
 
               let batchRes = await startNativeBatch({
                 taskId: nextPart.id,
@@ -446,6 +548,8 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                 headers,
                 notificationTitle: `${movie.title} (Tập ${nextPart.fromEp}–${nextPart.toEp})`,
               });
+
+              if (!isStillDownloading()) continue;
 
               // Check for expired token (403/404/410) -> auto refresh URL once
               const expired = batchRes.results.some(
@@ -467,18 +571,24 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                   userAgent: nextPart.userAgent,
                 });
 
+                if (!isStillDownloading()) continue;
+
                 if (!refreshed.ok) {
                   if (refreshed.versionChanged) {
-                    set(s => ({
-                      parts: {
-                        ...s.parts,
-                        [nextPart.id]: {
-                          ...s.parts[nextPart.id],
-                          status: 'needs_redownload',
-                          error: refreshed.message,
+                    set(s => {
+                      const cur = s.parts[nextPart.id];
+                      if (!cur) return s;
+                      return {
+                        parts: {
+                          ...s.parts,
+                          [nextPart.id]: {
+                            ...cur,
+                            status: 'needs_redownload',
+                            error: refreshed.message,
+                          },
                         },
-                      },
-                    }));
+                      };
+                    });
                     continue;
                   }
                   throw new Error(
@@ -488,11 +598,15 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
 
                 videoMedia = refreshed.videoMedia!;
                 audioMedia = refreshed.audioMedia!;
-                if (refreshed.subtitleUrl) subtitleUrl = refreshed.subtitleUrl;
+                if (refreshed.subtitleUrl !== undefined) {
+                  subtitleUrl = refreshed.subtitleUrl;
+                }
+                applyRefreshedUrls(refreshed);
+
                 selection = selectSegmentsForPart(
                   videoMedia,
                   audioMedia,
-                  movie.episodes,
+                  activeEpisodes,
                   nextPart.fromEp,
                   nextPart.toEp,
                 );
@@ -500,6 +614,8 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                   selection.videoSegments,
                   selection.audioSegments,
                 );
+
+                if (!isStillDownloading()) continue;
 
                 batchRes = await startNativeBatch({
                   taskId: nextPart.id,
@@ -509,6 +625,8 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                   headers,
                   notificationTitle: `${movie.title} (Tập ${nextPart.fromEp}–${nextPart.toEp})`,
                 });
+
+                if (!isStillDownloading()) continue;
               }
 
               const failedList = batchRes.results.filter(r => !r.ok);
@@ -578,6 +696,8 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                 }
               }
 
+              if (!isStillDownloading()) continue;
+
               const meta: PartMetaJson = {
                 movieId: nextPart.movieId,
                 mode: nextPart.mode,
@@ -586,7 +706,7 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                 resolution: nextPart.resolution,
                 fromEp: nextPart.fromEp,
                 toEp: nextPart.toEp,
-                mediaVersion: nextPart.mediaVersion,
+                mediaVersion: get().parts[nextPart.id]?.mediaVersion ?? nextPart.mediaVersion,
                 partVideoStartSec: selection.partVideoStartSec,
                 firstPtsVideo,
                 firstPtsAudio,
@@ -611,27 +731,31 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
                 meta,
               });
 
-              set(s => ({
-                parts: {
-                  ...s.parts,
-                  [nextPart.id]: {
-                    ...s.parts[nextPart.id],
-                    status: 'completed',
-                    progress: 100,
-                    completedCount: batchJobs.length,
-                    totalCount: batchJobs.length,
-                    bytesWritten: totalBytes,
-                    speedBytesPerSec: 0,
-                    masterUri,
-                    trimStart: selection.trimStart,
-                    partVideoStartSec: selection.partVideoStartSec,
-                    firstPtsVideo,
-                    firstPtsAudio,
-                    episodes: selection.localEpisodes,
-                    error: undefined,
+              set(s => {
+                const cur = s.parts[nextPart.id];
+                if (!cur || cur.status !== 'downloading') return s;
+                return {
+                  parts: {
+                    ...s.parts,
+                    [nextPart.id]: {
+                      ...cur,
+                      status: 'completed',
+                      progress: 100,
+                      completedCount: batchJobs.length,
+                      totalCount: batchJobs.length,
+                      bytesWritten: totalBytes,
+                      speedBytesPerSec: 0,
+                      masterUri,
+                      trimStart: selection.trimStart,
+                      partVideoStartSec: selection.partVideoStartSec,
+                      firstPtsVideo,
+                      firstPtsAudio,
+                      episodes: selection.localEpisodes,
+                      error: undefined,
+                    },
                   },
-                },
-              }));
+                };
+              });
             } catch (err: any) {
               const curStatus = get().parts[nextPart.id]?.status;
               if (curStatus === 'paused') {
@@ -696,6 +820,77 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
       },
 
       resumePart: async partId => {
+        const current = get().parts[partId];
+        if (!current || current.status === 'completed' || current.status === 'downloading') {
+          return;
+        }
+
+        if (current.status === 'needs_redownload') {
+          const movie = get().movies[current.movieId];
+          try {
+            if (await ReactNativeBlobUtil.fs.exists(current.partDir)) {
+              await ReactNativeBlobUtil.fs.unlink(current.partDir);
+            }
+          } catch {
+            // Ignore cleanup failure
+          }
+
+          if (movie) {
+            const refreshed = await refreshMovieStreamUrls({
+              pageUrl: movie.pageUrl,
+              expectedMediaVersion: null,
+              skipVersionCheck: true,
+              resolution: current.resolution,
+              audioTrackId: current.audioTrackId,
+              audioName: current.audioName,
+              mode: current.mode,
+              userAgent: current.userAgent,
+            });
+            if (refreshed.ok) {
+              set(s => {
+                const p = s.parts[partId];
+                if (!p) return s;
+                const m = s.movies[p.movieId];
+                return {
+                  movies: m && refreshed.episodes?.length
+                    ? {
+                        ...s.movies,
+                        [p.movieId]: {
+                          ...m,
+                          mediaVersion: refreshed.mediaVersion ?? m.mediaVersion,
+                          episodes: refreshed.episodes,
+                        },
+                      }
+                    : s.movies,
+                  parts: {
+                    ...s.parts,
+                    [partId]: {
+                      ...p,
+                      status: 'queued',
+                      progress: 0,
+                      completedCount: 0,
+                      bytesWritten: 0,
+                      error: undefined,
+                      hlsUrl: refreshed.hlsUrl || p.hlsUrl,
+                      audioHlsUrl:
+                        refreshed.audioHlsUrl !== undefined
+                          ? refreshed.audioHlsUrl
+                          : p.audioHlsUrl,
+                      subtitleUrl:
+                        refreshed.subtitleUrl !== undefined
+                          ? refreshed.subtitleUrl
+                          : p.subtitleUrl,
+                      mediaVersion: refreshed.mediaVersion ?? p.mediaVersion,
+                    },
+                  },
+                };
+              });
+              get().processQueue();
+              return;
+            }
+          }
+        }
+
         set(s => {
           const p = s.parts[partId];
           if (!p) return s;
@@ -773,9 +968,14 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
           }
           const nextMovies = { ...s.movies };
           delete nextMovies[movieId];
+          const deletedIds = new Set(movieParts.map(p => p.id));
           return {
             parts: nextParts,
             movies: nextMovies,
+            activePartId:
+              s.activePartId && deletedIds.has(s.activePartId)
+                ? null
+                : s.activePartId,
           };
         });
       },
@@ -801,6 +1001,40 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
     {
       name: 'tutienhoi-downloads-v1',
       storage: createJSONStorage(() => AsyncStorage),
+      merge: (persistedState, currentState) => {
+        const typed = persistedState as Partial<TutienhoiDownloadState> | undefined;
+        const rebuiltMovies: Record<string, TutienhoiDownloadedMovie> = {};
+        for (const [id, m] of Object.entries(typed?.movies ?? {})) {
+          rebuiltMovies[id] = {
+            ...m,
+            localPosterUri: m.localPosterUri
+              ? `file://${getMovieDir(m.movieId)}/poster.jpg`
+              : null,
+          };
+        }
+        const rebuiltParts: Record<string, TutienhoiDownloadPart> = {};
+        for (const [id, p] of Object.entries(typed?.parts ?? {})) {
+          const partDir = getPartDir(p.movieId, p.variantKey);
+          rebuiltParts[id] = {
+            ...p,
+            partDir,
+            masterUri:
+              p.status === 'completed'
+                ? `file://${partDir}/master.m3u8`
+                : undefined,
+            status:
+              p.status === 'downloading' || p.status === 'queued'
+                ? 'paused'
+                : p.status,
+            speedBytesPerSec: 0,
+          };
+        }
+        return {
+          ...currentState,
+          movies: rebuiltMovies,
+          parts: rebuiltParts,
+        };
+      },
       partialize: state => ({
         movies: state.movies,
         parts: Object.fromEntries(

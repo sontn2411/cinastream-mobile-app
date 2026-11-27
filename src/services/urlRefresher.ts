@@ -5,6 +5,7 @@ import {
   parseMasterPlaylist,
   parseMediaPlaylist,
   resolveUrl,
+  TutienhoiEpisode,
 } from './tutienhoiParser';
 import { TUTIENHOI_CONFIG } from './tutienhoiConfig';
 
@@ -13,6 +14,9 @@ export interface RefreshUrlResult {
   versionChanged?: boolean;
   message?: string;
   hlsUrl?: string;
+  audioHlsUrl?: string | null;
+  mediaVersion?: string | null;
+  episodes?: TutienhoiEpisode[];
   videoMedia?: MediaPlaylistInfo;
   audioMedia?: MediaPlaylistInfo;
   subtitleUrl?: string | null;
@@ -21,6 +25,7 @@ export interface RefreshUrlResult {
 export async function refreshMovieStreamUrls(params: {
   pageUrl: string;
   expectedMediaVersion: string | null;
+  skipVersionCheck?: boolean;
   resolution: string;
   audioTrackId?: string;
   audioName?: string;
@@ -30,6 +35,7 @@ export async function refreshMovieStreamUrls(params: {
   const {
     pageUrl,
     expectedMediaVersion,
+    skipVersionCheck = false,
     resolution,
     audioTrackId,
     audioName,
@@ -52,6 +58,7 @@ export async function refreshMovieStreamUrls(params: {
     }
 
     if (
+      !skipVersionCheck &&
       expectedMediaVersion &&
       meta.mediaVersion &&
       meta.mediaVersion !== expectedMediaVersion
@@ -80,34 +87,49 @@ export async function refreshMovieStreamUrls(params: {
       return { ok: false, message: 'Không tìm thấy luồng video tương ứng khi làm mới.' };
     }
 
-    let audioRendition = masterInfo.audioRenditions.find(
-      a => audioTrackId && a.stableRenditionId === audioTrackId,
-    );
-    if (!audioRendition && audioName) {
-      audioRendition = masterInfo.audioRenditions.find(a => a.name === audioName);
-    }
-    if (!audioRendition && mode === 'vietsub') {
-      audioRendition = masterInfo.audioRenditions.find(
-        a => a.name.toLowerCase() === 'original' || a.language !== 'vi',
+    // Check direct audio_tracks[].hls_url first before searching masterInfo.audioRenditions
+    const directAudioTrack =
+      mode === 'dub' && audioTrackId
+        ? meta.playback.audio_tracks.find(
+            t => t.id === audioTrackId && Boolean(t.hls_url),
+          )
+        : undefined;
+
+    let audioUri: string | undefined = directAudioTrack?.hls_url
+      ? resolveUrl(TUTIENHOI_CONFIG.ORIGIN, directAudioTrack.hls_url)
+      : undefined;
+
+    if (!audioUri) {
+      let audioRendition = masterInfo.audioRenditions.find(
+        a => audioTrackId && a.stableRenditionId === audioTrackId,
       );
-    }
-    if (!audioRendition) {
-      audioRendition =
-        masterInfo.audioRenditions.find(a => a.isDefault) ||
-        masterInfo.audioRenditions[0];
+      if (!audioRendition && audioName) {
+        audioRendition = masterInfo.audioRenditions.find(a => a.name === audioName);
+      }
+      if (!audioRendition && mode === 'vietsub') {
+        audioRendition = masterInfo.audioRenditions.find(
+          a => a.name.toLowerCase() === 'original' || a.language !== 'vi',
+        );
+      }
+      if (!audioRendition) {
+        audioRendition =
+          masterInfo.audioRenditions.find(a => a.isDefault) ||
+          masterInfo.audioRenditions[0];
+      }
+      audioUri = audioRendition?.uri;
     }
 
-    if (!audioRendition) {
+    if (!audioUri) {
       return { ok: false, message: 'Không tìm thấy luồng audio tương ứng khi làm mới.' };
     }
 
     const [videoRes, audioRes] = await Promise.all([
       axios.get<string>(videoRendition.uri, { timeout: 15000, headers }),
-      axios.get<string>(audioRendition.uri, { timeout: 15000, headers }),
+      axios.get<string>(audioUri, { timeout: 15000, headers }),
     ]);
 
     const videoMedia = parseMediaPlaylist(videoRes.data, videoRendition.uri);
-    const audioMedia = parseMediaPlaylist(audioRes.data, audioRendition.uri);
+    const audioMedia = parseMediaPlaylist(audioRes.data, audioUri);
 
     const viSub =
       meta.playback.subtitles.find(s => s.lang === 'vi') ||
@@ -119,6 +141,9 @@ export async function refreshMovieStreamUrls(params: {
     return {
       ok: true,
       hlsUrl: meta.playback.hls_url,
+      audioHlsUrl: directAudioTrack?.hls_url || null,
+      mediaVersion: meta.mediaVersion,
+      episodes: meta.playback.episodes,
       videoMedia,
       audioMedia,
       subtitleUrl,

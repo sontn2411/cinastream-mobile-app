@@ -30,6 +30,15 @@ export function getMovieDir(movieId: string): string {
   return `${TUTIENHOI_BASE_DIR}/${sanitizeId(movieId)}`;
 }
 
+export function extractResolutionTag(resolution?: string): string {
+  if (!resolution) return '1080p';
+  const match = resolution.match(/x(\d+)|(\d+)p/i);
+  if (match) {
+    return `${match[1] || match[2]}p`;
+  }
+  return sanitizeId(resolution);
+}
+
 export function getVariantKey(params: {
   mode: TutienhoiMode;
   voice: string;
@@ -37,7 +46,7 @@ export function getVariantKey(params: {
   fromEp: number;
   toEp: number;
 }): string {
-  const resTag = params.resolution.includes('480') ? '480p' : '1080p';
+  const resTag = extractResolutionTag(params.resolution);
   const voiceTag = sanitizeId(params.voice || (params.mode === 'vietsub' ? 'orig' : 'dub'));
   return `${params.mode}_${voiceTag}_${resTag}_ep${params.fromEp}-${params.toEp}`;
 }
@@ -193,10 +202,20 @@ export async function saveMoviePoster(
     if (await ReactNativeBlobUtil.fs.exists(posterPath)) {
       return `file://${posterPath}`;
     }
-    await ReactNativeBlobUtil.config({ path: posterPath, overwrite: true }).fetch(
-      'GET',
-      posterUrl,
-    );
+    const res = await ReactNativeBlobUtil.config({
+      path: posterPath,
+      overwrite: true,
+    }).fetch('GET', posterUrl);
+    const status = res.info().status;
+    if (status < 200 || status >= 300) {
+      await ReactNativeBlobUtil.fs.unlink(posterPath).catch(() => {});
+      return null;
+    }
+    const stat = await ReactNativeBlobUtil.fs.stat(posterPath);
+    if (!Number(stat.size)) {
+      await ReactNativeBlobUtil.fs.unlink(posterPath).catch(() => {});
+      return null;
+    }
     return `file://${posterPath}`;
   } catch {
     return null;

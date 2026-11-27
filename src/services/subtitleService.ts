@@ -71,7 +71,10 @@ export function buildPartWebVtt(params: {
   const header = `WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:${Math.round(firstPtsVideo)},LOCAL:${localRef}\n\n`;
 
   const body = filtered
-    .map(cue => `${cue.startRaw} --> ${cue.endRaw}\n${cue.text}`)
+    .map(
+      cue =>
+        `${formatTimeHours(cue.startSec)} --> ${formatTimeHours(cue.endSec)}\n${cue.text}`,
+    )
     .join('\n\n');
 
   return {

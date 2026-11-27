@@ -6,8 +6,11 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -15,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -84,6 +89,31 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
     promise.resolve(null)
   }
 
+  private suspend fun executeCancellable(call: Call): Response =
+    suspendCancellableCoroutine { cont ->
+      cont.invokeOnCancellation {
+        try {
+          call.cancel()
+        } catch (_: Throwable) {
+        }
+      }
+      call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          if (cont.isActive) {
+            cont.resumeWithException(e)
+          }
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          if (cont.isActive) {
+            cont.resume(response)
+          } else {
+            response.close()
+          }
+        }
+      })
+    }
+
   @ReactMethod
   fun startBatch(options: ReadableMap, promise: Promise) {
     val taskId = options.getString("taskId") ?: run {
@@ -130,10 +160,18 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
       )
     }
 
+    if (jobs.isEmpty()) {
+      val response = Arguments.createMap()
+      response.putArray("results", Arguments.createArray())
+      promise.resolve(response)
+      return
+    }
+
     // Cancel existing task with same id if any
     activeJobs.remove(taskId)?.cancel()
 
-    val batchJob = scope.launch {
+    val batchJob = scope.launch(start = CoroutineStart.LAZY) {
+      val myJob = coroutineContext[Job]
       val totalCount = jobs.size
       val completedCount = AtomicInteger(0)
       val bytesWritten = AtomicLong(0L)
@@ -143,7 +181,8 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
       val semaphore = Semaphore(concurrency)
       val throttledSemaphore = Semaphore(min(2, concurrency))
 
-      TtrgForegroundService.startOrUpdate(
+      // Start foreground service ONCE at batch start
+      TtrgForegroundService.start(
         reactContext,
         notificationTitle,
         "0 / $totalCount đoạn",
@@ -154,15 +193,17 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
       try {
         val outcomes = jobs.map { spec ->
           async {
-            val activeSem = if (System.currentTimeMillis() < throttleUntilMs.get()) {
-              throttledSemaphore
-            } else {
-              semaphore
-            }
-
-            activeSem.withPermit {
+            semaphore.withPermit {
               ensureActive()
-              val outcome = executeSingleSegment(spec, headersMap, maxRetries, throttleUntilMs)
+              val outcome = if (System.currentTimeMillis() < throttleUntilMs.get()) {
+                throttledSemaphore.withPermit {
+                  ensureActive()
+                  executeSingleSegment(spec, headersMap, maxRetries, throttleUntilMs)
+                }
+              } else {
+                executeSingleSegment(spec, headersMap, maxRetries, throttleUntilMs)
+              }
+
               if (outcome.ok) {
                 val done = completedCount.incrementAndGet()
                 val totalBytes = bytesWritten.addAndGet(outcome.bytes)
@@ -173,14 +214,17 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
                     val elapsedSec = ((now - startTimeMs).coerceAtLeast(1L)) / 1000.0
                     val speed = totalBytes / elapsedSec
                     emitProgress(taskId, done, totalCount, totalBytes, speed)
-                    val pct = if (totalCount > 0) (done * 100 / totalCount) else 0
-                    TtrgForegroundService.startOrUpdate(
-                      reactContext,
-                      notificationTitle,
-                      "$done / $totalCount đoạn ($pct%)",
-                      done,
-                      totalCount
-                    )
+                    // Avoid updating notification right as done == totalCount (service is stopping)
+                    if (done < totalCount) {
+                      val pct = (done * 100 / totalCount)
+                      TtrgForegroundService.updateProgress(
+                        reactContext,
+                        notificationTitle,
+                        "$done / $totalCount đoạn ($pct%)",
+                        done,
+                        totalCount
+                      )
+                    }
                   }
                 }
               }
@@ -218,14 +262,18 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
       } catch (e: Exception) {
         promise.reject("BATCH_ERROR", e.message, e)
       } finally {
-        activeJobs.remove(taskId)
+        if (myJob != null) {
+          activeJobs.remove(taskId, myJob)
+        }
         if (activeJobs.isEmpty()) {
           TtrgForegroundService.stop(reactContext)
         }
       }
     }
 
+    // Register BEFORE starting to eliminate race with finally
     activeJobs[taskId] = batchJob
+    batchJob.start()
   }
 
   private suspend fun executeSingleSegment(
@@ -238,7 +286,6 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
     val tmpFile = File("${spec.outputPath}.tmp")
     targetFile.parentFile?.mkdirs()
 
-    // Clean stale tmp file
     if (tmpFile.exists()) {
       tmpFile.delete()
     }
@@ -277,12 +324,12 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
           reqBuilder.header(k, v)
         }
 
-        val response = httpClient.newCall(reqBuilder.build()).execute()
+        val call = httpClient.newCall(reqBuilder.build())
+        val response = executeCancellable(call)
         response.use { res ->
           val code = res.code
           lastStatus = code
 
-          // 403 / 404 / 410 -> do NOT retry, return immediately for urlRefresher
           if (code == 403 || code == 404 || code == 410) {
             return JobOutcome(
               index = spec.index,
@@ -292,7 +339,6 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
             )
           }
 
-          // 429 / 503 -> respect Retry-After and throttle concurrency for 60s
           if (code == 429 || code == 503) {
             throttleUntilMs.set(System.currentTimeMillis() + 60_000L)
             val retryAfterSec = res.header("Retry-After")?.toLongOrNull()
@@ -321,10 +367,15 @@ class TtrgDownloaderModule(private val reactContext: ReactApplicationContext) :
           }
 
           val rawBytes = res.body?.bytes() ?: throw IOException("Empty response body")
+          currentCoroutineContext().ensureActive()
+
           val tsBytes = TtrgDecoder.decodeSegmentToTs(rawBytes)
           val pts = if (spec.readPts) TtrgDecoder.readFirstPts(tsBytes) else null
 
-          // Atomic write: .tmp -> flush/close -> validate % 188 -> rename
+          // Check cancellation right before touching disk
+          currentCoroutineContext().ensureActive()
+          targetFile.parentFile?.mkdirs()
+
           FileOutputStream(tmpFile).use { fos ->
             fos.write(tsBytes)
             fos.flush()

@@ -10,6 +10,8 @@ object TtrgDecoder {
   private val PNG_SIG = byteArrayOf(
     0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
   )
+  // Guard against malicious/corrupt PNG headers causing OOM (64 MB max inflated frame)
+  private const val MAX_INFLATED_BYTES = 64L * 1024L * 1024L
 
   fun decodeSegmentToTs(bytes: ByteArray): ByteArray {
     // 1. Pure MPEG-TS check
@@ -28,6 +30,7 @@ object TtrgDecoder {
     }
 
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+    val bytesSizeL = bytes.size.toLong()
     var off = 8
     var width = 0
     var height = 0
@@ -35,15 +38,16 @@ object TtrgDecoder {
     var colorType = 2
     val idatOut = ByteArrayOutputStream(bytes.size)
 
-    while (off + 8 <= bytes.size) {
+    while (off.toLong() + 8L <= bytesSizeL) {
       val len = buf.getInt(off)
-      if (len < 0 || off + 12 + len > bytes.size) break
+      if (len < 0 || off.toLong() + 12L + len.toLong() > bytesSizeL) break
       val t0 = bytes[off + 4].toInt().toChar()
       val t1 = bytes[off + 5].toInt().toChar()
       val t2 = bytes[off + 6].toInt().toChar()
       val t3 = bytes[off + 7].toInt().toChar()
 
       if (t0 == 'I' && t1 == 'H' && t2 == 'D' && t3 == 'R') {
+        if (len < 13) throw IllegalArgumentException("Truncated IHDR chunk")
         width = buf.getInt(off + 8)
         height = buf.getInt(off + 12)
         bitDepth = bytes[off + 16].toInt() and 0xFF
@@ -63,8 +67,13 @@ object TtrgDecoder {
     }
 
     val bpp = if (colorType == 6) 4 else 3
-    val stride = width * bpp
-    val expectedRawLen = height * (stride + 1)
+    val strideL = width.toLong() * bpp.toLong()
+    val expectedRawLenL = height.toLong() * (strideL + 1L)
+    if (expectedRawLenL <= 0L || expectedRawLenL > MAX_INFLATED_BYTES) {
+      throw IllegalArgumentException("PNG dimensions exceed safe limit: ${width}x$height")
+    }
+    val stride = strideL.toInt()
+    val expectedRawLen = expectedRawLenL.toInt()
 
     // 3. Zlib inflate
     val compressed = idatOut.toByteArray()
@@ -123,7 +132,7 @@ object TtrgDecoder {
       }
     }
 
-    // 5. Verify TTRG header & extract MPEG-TS
+    // 5. Verify TTRG header & extract MPEG-TS using Long bounds to avoid Int overflow
     if (px.size < 8 ||
       px[0] != 0x54.toByte() ||
       px[1] != 0x54.toByte() ||
@@ -134,7 +143,8 @@ object TtrgDecoder {
     }
 
     val tsLen = ByteBuffer.wrap(px, 4, 4).order(ByteOrder.BIG_ENDIAN).int
-    if (tsLen <= 0 || tsLen % 188 != 0 || 8 + tsLen > px.size) {
+    val tsLenL = tsLen.toLong()
+    if (tsLenL <= 0L || tsLenL % 188L != 0L || 8L + tsLenL > px.size.toLong()) {
       throw IllegalArgumentException("Invalid TTRG length: $tsLen (px=${px.size})")
     }
 

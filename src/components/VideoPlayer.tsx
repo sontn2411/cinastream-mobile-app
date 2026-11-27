@@ -86,11 +86,15 @@ function VideoPlayer({
   const [seekBarWidth, setSeekBarWidth] = useState(1);
   const [error, setError] = useState(false);
   const [awaitingResumeChoice, setAwaitingResumeChoice] = useState(false);
+  const awaitingResumeChoiceRef = useRef(false);
+  const episodeSessionRef = useRef(0);
 
   // New episode → flush previous episode progress, then reset state for the new episode
   useEffect(() => {
+    episodeSessionRef.current += 1;
     if (
       isLoadedRef.current &&
+      !awaitingResumeChoiceRef.current &&
       currentTimeRef.current > 0 &&
       onProgressUpdateRef.current
     ) {
@@ -98,6 +102,7 @@ function VideoPlayer({
     }
     const startAt = initialTime && initialTime > 0 ? initialTime : 0;
     isLoadedRef.current = false;
+    awaitingResumeChoiceRef.current = false;
     currentTimeRef.current = startAt;
     durationRef.current = 0;
     hasInitialSeeked.current = false;
@@ -120,6 +125,7 @@ function VideoPlayer({
     return () => {
       if (
         isLoadedRef.current &&
+        !awaitingResumeChoiceRef.current &&
         currentTimeRef.current > 0 &&
         onProgressUpdateRef.current
       ) {
@@ -168,10 +174,11 @@ function VideoPlayer({
   const handleToggleFullscreen = useCallback(() => {
     if (fullscreen) {
       videoRef.current?.dismissFullscreenPlayer();
+      setFullscreen(false);
     } else {
       videoRef.current?.presentFullscreenPlayer();
+      setFullscreen(true);
     }
-    setFullscreen(prev => !prev);
   }, [fullscreen]);
 
   const handleMainPress = useCallback(() => {
@@ -226,6 +233,8 @@ function VideoPlayer({
               const isNearEnd =
                 meta.duration > 0 && initialTime >= meta.duration - 5;
               if (initialTime >= 5 && !isNearEnd) {
+                const sessionAtPrompt = episodeSessionRef.current;
+                awaitingResumeChoiceRef.current = true;
                 setAwaitingResumeChoice(true);
                 showAppAlert(
                   'Tiếp tục xem?',
@@ -235,11 +244,15 @@ function VideoPlayer({
                       text: 'Bắt đầu lại',
                       style: 'cancel',
                       onPress: () => {
+                        if (episodeSessionRef.current !== sessionAtPrompt) {
+                          return;
+                        }
                         videoRef.current?.seek(0);
                         currentTimeRef.current = 0;
                         setCurrentTime(0);
                         lastSavedTime.current = 0;
                         onProgressUpdateRef.current?.(0, meta.duration);
+                        awaitingResumeChoiceRef.current = false;
                         setAwaitingResumeChoice(false);
                       },
                     },
@@ -247,10 +260,14 @@ function VideoPlayer({
                       text: 'Xem tiếp',
                       style: 'default',
                       onPress: () => {
+                        if (episodeSessionRef.current !== sessionAtPrompt) {
+                          return;
+                        }
                         videoRef.current?.seek(initialTime);
                         currentTimeRef.current = initialTime;
                         setCurrentTime(initialTime);
                         lastSavedTime.current = initialTime;
+                        awaitingResumeChoiceRef.current = false;
                         setAwaitingResumeChoice(false);
                       },
                     },
@@ -265,7 +282,7 @@ function VideoPlayer({
             }
           }}
           onProgress={prog => {
-            if (!isLoadedRef.current) {
+            if (!isLoadedRef.current || awaitingResumeChoiceRef.current) {
               return;
             }
             currentTimeRef.current = prog.currentTime;

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -277,24 +277,39 @@ export default function MovieDetailScreen({ navigation, route }: Props) {
     return map;
   }, [downloads, slug, selectedServerIdx]);
 
-  // Prefer playing local manifest when episode is already downloaded
+  // Prefer playing local manifest when episode is already downloaded,
+  // but avoid abruptly swapping URI mid-playback if user is already streaming it online
+  const activeStreamingKeyRef = useRef<string>('');
+  const activeStreamingUriRef = useRef<string | undefined>(undefined);
+
   const playbackUri = useMemo(() => {
-    if (
+    const epKey = `${selectedServerIdx}:${selectedEpisodeIdx}`;
+    const candidateLocal =
       currentEpisodeDownload?.status === 'completed' &&
       currentEpisodeDownload.localManifestPath
-    ) {
-      return currentEpisodeDownload.localManifestPath;
-    }
+        ? currentEpisodeDownload.localManifestPath
+        : localUri &&
+            selectedEpisodeIdx === (resumeEpisodeIndex ?? 0) &&
+            selectedServerIdx === (resumeServerIndex ?? 0)
+          ? localUri
+          : undefined;
+
     if (
-      localUri &&
-      selectedEpisodeIdx === (resumeEpisodeIndex ?? 0) &&
-      selectedServerIdx === (resumeServerIndex ?? 0)
+      hasStarted &&
+      activeStreamingKeyRef.current === epKey &&
+      activeStreamingUriRef.current &&
+      activeStreamingUriRef.current.startsWith('http')
     ) {
-      return localUri;
+      return activeStreamingUriRef.current;
     }
-    return currentEpisode?.link_m3u8;
+
+    const chosen = candidateLocal ?? currentEpisode?.link_m3u8;
+    activeStreamingKeyRef.current = epKey;
+    activeStreamingUriRef.current = chosen;
+    return chosen;
   }, [
     currentEpisodeDownload,
+    hasStarted,
     localUri,
     selectedEpisodeIdx,
     resumeEpisodeIndex,

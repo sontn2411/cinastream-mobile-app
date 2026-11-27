@@ -163,12 +163,14 @@ function unescapeFbJsonUrl(raw: string): string {
 
 function decodeHtmlEntities(raw: string): string {
   return unescapeFbJsonUrl(raw)
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
-      String.fromCharCode(parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) =>
-      String.fromCharCode(parseInt(dec, 10)),
-    )
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
+      const cp = parseInt(hex, 16);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec: string) => {
+      const cp = parseInt(dec, 10);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&lt;/g, '<')
@@ -241,6 +243,10 @@ export async function extractFacebookVideoInfo(
         title: sanitizeFileName(`Facebook Video ${fallbackId}`),
         quality: isHd ? 'HD' : 'SD',
       };
+    }
+
+    if (externalSignal?.aborted) {
+      return null;
     }
 
     const controller = new AbortController();

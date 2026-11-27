@@ -131,6 +131,10 @@ export const useFbDownloadStore = create<FbDownloadState>()(
           await ensureFbDownloadDir();
           await safeUnlink(tempPath);
 
+          if (!get().fbDownloads.some(d => d.id === id)) {
+            return;
+          }
+
           const task = ReactNativeBlobUtil.config({
             path: tempPath,
             overwrite: true,
@@ -181,6 +185,13 @@ export const useFbDownloadStore = create<FbDownloadState>()(
           if (status >= 200 && status < 300) {
             await safeUnlink(localFilePath);
             await ReactNativeBlobUtil.fs.mv(tempPath, localFilePath);
+
+            // Re-check in case user deleted item right during fs.mv
+            if (!get().fbDownloads.some(d => d.id === id)) {
+              await safeUnlink(localFilePath);
+              return;
+            }
+
             const stat = await ReactNativeBlobUtil.fs.stat(localFilePath);
             const finalSize = Number(stat.size) || 0;
 
@@ -399,6 +410,34 @@ export const useFbDownloadStore = create<FbDownloadState>()(
             await safeUnlink(item.localFilePath);
             await safeUnlink(`${item.localFilePath}.part`);
           }
+
+          // Also clean orphaned .part or unreferenced files in FB_DOWNLOAD_DIR
+          try {
+            const exists = await ReactNativeBlobUtil.fs.exists(FB_DOWNLOAD_DIR);
+            if (exists) {
+              const validNames = new Set(
+                get()
+                  .fbDownloads.filter(
+                    d => d.status === 'completed' || d.status === 'downloading',
+                  )
+                  .map(d => d.localFilePath.split('/').pop())
+                  .filter(Boolean),
+              );
+              const files = await ReactNativeBlobUtil.fs.ls(FB_DOWNLOAD_DIR);
+              for (const f of files) {
+                if (f === '.nomedia') continue;
+                const isActivePart =
+                  f.endsWith('.part') &&
+                  validNames.has(f.slice(0, -5)) &&
+                  activeFbTasks.size > 0;
+                if (!validNames.has(f) && !isActivePart) {
+                  await safeUnlink(`${FB_DOWNLOAD_DIR}/${f}`);
+                }
+              }
+            }
+          } catch {
+            // Non-fatal cleanup error
+          }
         },
       };
     },
@@ -412,9 +451,14 @@ export const useFbDownloadStore = create<FbDownloadState>()(
       }),
       merge: (persistedState, currentState) => {
         const typed = persistedState as Partial<FbDownloadState> | undefined;
-        const cleanDownloads = (typed?.fbDownloads ?? []).filter(
-          item => item.status === 'completed' && item.fileSize > 0,
-        );
+        const cleanDownloads = (typed?.fbDownloads ?? [])
+          .filter(item => item.status === 'completed' && item.fileSize > 0)
+          .map(item => {
+            const fileName = item.localFilePath.split('/').pop();
+            return fileName
+              ? { ...item, localFilePath: `${FB_DOWNLOAD_DIR}/${fileName}` }
+              : item;
+          });
         return {
           ...currentState,
           fbDownloads: cleanDownloads,

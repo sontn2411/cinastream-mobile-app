@@ -75,7 +75,7 @@ function FilterSection({
   };
 
   const years = useMemo(() => {
-    const currentYear = Math.min(new Date().getFullYear(), 2026);
+    const currentYear = new Date().getFullYear();
     const list: string[] = [];
     for (let y = currentYear; y >= 2010; y--) {
       list.push(String(y));

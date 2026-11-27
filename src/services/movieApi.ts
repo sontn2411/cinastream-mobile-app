@@ -29,6 +29,19 @@ function matchesClientFilters(
   item: MovieItem,
   filter: MovieFilterState,
 ): boolean {
+  if (filter.listType === 'phim-bo' && item.type && item.type !== 'series') {
+    return false;
+  }
+  if (filter.listType === 'phim-le' && item.type && item.type !== 'single') {
+    return false;
+  }
+  if (
+    filter.listType === 'hoat-hinh' &&
+    item.type &&
+    item.type !== 'hoathinh'
+  ) {
+    return false;
+  }
   if (
     filter.category &&
     item.category?.length &&
@@ -155,9 +168,12 @@ export async function fetchMovieDetail(
   signal?: AbortSignal,
 ): Promise<MovieDetailResult> {
   const { data } = await api.get(`/phim/${slug}`, { signal });
+  if (data?.status === false || !data?.movie || typeof data.movie !== 'object') {
+    throw new Error(data?.msg || 'Không tìm thấy thông tin phim.');
+  }
   return {
-    movie: data?.movie,
-    episodes: data?.episodes ?? [],
+    movie: data.movie,
+    episodes: Array.isArray(data?.episodes) ? data.episodes : [],
   };
 }
 

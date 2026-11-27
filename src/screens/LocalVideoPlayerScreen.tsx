@@ -26,7 +26,6 @@ export default function LocalVideoPlayerScreen({ route, navigation }: Props) {
   const { title, uri } = route.params;
   const insets = useSafeAreaInsets();
   const { rs } = useResponsive();
-  const [paused, setPaused] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
 
@@ -65,10 +64,6 @@ export default function LocalVideoPlayerScreen({ route, navigation }: Props) {
     setHasError(true);
   }, []);
 
-  const handleEnd = useCallback(() => {
-    setPaused(true);
-  }, []);
-
   const handleGoBack = useCallback(() => {
     navigation.goBack();
   }, [navigation]);
@@ -83,13 +78,11 @@ export default function LocalVideoPlayerScreen({ route, navigation }: Props) {
           style={StyleSheet.absoluteFill}
           resizeMode="contain"
           controls
-          paused={paused}
           ignoreSilentSwitch="ignore"
           onLoadStart={handleLoadStart}
           onLoad={handleLoaded}
           onReadyForDisplay={handleLoaded}
           onError={handleError}
-          onEnd={handleEnd}
         />
       ) : null}
 

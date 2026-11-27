@@ -1,12 +1,13 @@
 import axios from 'axios';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
+  ListRenderItemInfo,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -93,7 +94,6 @@ export default function TutienhoiDownloadSheet({
   const [selectedPartNos, setSelectedPartNos] = useState<number[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Build voice options mapped from Master STABLE-RENDITION-ID === audio_tracks[].id
   const voiceOptions = useMemo<VoiceOption[]>(() => {
     if (!movie || !masterInfo) return [];
     const viAudios = masterInfo.audioRenditions.filter(
@@ -122,7 +122,6 @@ export default function TutienhoiDownloadSheet({
       });
     }
 
-    // Also include audio_tracks with direct hls_url if not already present
     for (const t of movie.playback.audio_tracks) {
       if (t.lang === 'vi' && t.hls_url && !list.some(v => v.audioTrackId === t.id)) {
         const lower = t.label.toLowerCase();
@@ -159,20 +158,22 @@ export default function TutienhoiDownloadSheet({
 
   const resolutionOptions = useMemo<HlsStreamRendition[]>(() => {
     if (!masterInfo) return [];
-    const sorted = [...masterInfo.videoRenditions].sort(
+    return [...masterInfo.videoRenditions].sort(
       (a, b) => (b.height || b.bandwidth) - (a.height || a.bandwidth),
     );
-    return sorted;
   }, [masterInfo]);
 
-  // Analyze Master Playlist & free disk space when sheet opens
   useEffect(() => {
-    if (!visible || !movie) return;
+    if (!visible || !movie) {
+      setMasterInfo(null);
+      return;
+    }
     let cancelled = false;
 
     const analyze = async () => {
       setIsAnalyzing(true);
       setAnalyzeError(null);
+      setMasterInfo(null);
       setSelectedPartNos([]);
 
       try {
@@ -210,6 +211,9 @@ export default function TutienhoiDownloadSheet({
         const viAudios = parsed.audioRenditions.filter(
           a => a.language.toLowerCase() === 'vi',
         );
+        const directViTracks = movie.playback.audio_tracks.filter(
+          t => t.lang === 'vi' && Boolean(t.hls_url),
+        );
         const hasViSub = movie.playback.subtitles.some(s => s.lang === 'vi');
 
         if (viAudios.length > 0) {
@@ -225,6 +229,18 @@ export default function TutienhoiDownloadSheet({
               : lbl.includes('nam')
                 ? 'nam'
                 : defVoice.stableRenditionId || defVoice.name,
+          );
+        } else if (directViTracks.length > 0) {
+          setMode('dub');
+          const defTrack =
+            directViTracks.find(t => t.is_default) || directViTracks[0];
+          const lbl = defTrack.label.toLowerCase();
+          setSelectedVoiceKey(
+            lbl.includes('nữ')
+              ? 'nu'
+              : lbl.includes('nam')
+                ? 'nam'
+                : defTrack.id,
           );
         } else if (hasViSub) {
           setMode('vietsub');
@@ -244,7 +260,6 @@ export default function TutienhoiDownloadSheet({
     };
   }, [visible, movie]);
 
-  // Re-estimate bitrate whenever resolution changes
   useEffect(() => {
     if (!visible || !movie || !masterInfo) return;
     let cancelled = false;
@@ -295,26 +310,100 @@ export default function TutienhoiDownloadSheet({
     );
   }, [mode, voiceOptions, selectedVoiceKey]);
 
-  const getPartExistingStatus = (part: PlannedPart) => {
-    if (!movie) return null;
-    const variantKey = getVariantKey({
-      mode,
-      voice: mode === 'dub' ? activeVoice?.key || 'dub' : 'orig',
-      resolution: selectedResolution,
-      fromEp: part.fromEp,
-      toEp: part.toEp,
-    });
-    const id = `${movie.movieId}::${variantKey}`;
-    return existingParts[id]?.status || null;
-  };
+  const getPartExistingStatus = useCallback(
+    (part: PlannedPart) => {
+      if (!movie) return null;
+      const variantKey = getVariantKey({
+        mode,
+        voice: mode === 'dub' ? activeVoice?.key || 'dub' : 'orig',
+        resolution: selectedResolution,
+        fromEp: part.fromEp,
+        toEp: part.toEp,
+      });
+      const id = `${movie.movieId}::${variantKey}`;
+      return existingParts[id]?.status || null;
+    },
+    [movie, mode, activeVoice?.key, selectedResolution, existingParts],
+  );
 
-  const togglePart = (partNo: number) => {
+  const togglePart = useCallback((partNo: number) => {
     setSelectedPartNos(prev =>
       prev.includes(partNo)
         ? prev.filter(n => n !== partNo)
         : [...prev, partNo],
     );
-  };
+  }, []);
+
+  const renderPartItem = useCallback(
+    ({ item: part }: ListRenderItemInfo<PlannedPart>) => {
+      const existingStatus = getPartExistingStatus(part);
+      const isLocked =
+        existingStatus === 'completed' ||
+        existingStatus === 'downloading' ||
+        existingStatus === 'queued';
+      const isSelected = selectedPartNos.includes(part.partNo);
+
+      return (
+        <Pressable
+          disabled={isLocked}
+          onPress={() => togglePart(part.partNo)}
+          style={[
+            styles.partRow,
+            isSelected && styles.partRowSelected,
+            isLocked && styles.partRowLocked,
+            { padding: rs(11), borderRadius: rs(12), marginBottom: rs(8) },
+          ]}
+        >
+          <View
+            style={[
+              styles.checkbox,
+              isSelected && styles.checkboxSelected,
+              isLocked && styles.checkboxDone,
+              { width: rs(20), height: rs(20), borderRadius: rs(6) },
+            ]}
+          >
+            {(isSelected || existingStatus === 'completed') && (
+              <Check color="#FFF" size={rs(13)} strokeWidth={3} />
+            )}
+          </View>
+          <View style={[styles.flexOne, { marginLeft: rs(10) }]}>
+            <Text style={[styles.partRowTitle, { fontSize: rs(13) }]}>
+              {part.fromEp === part.toEp
+                ? `Tập ${part.fromEp}`
+                : `Phần ${part.partNo}: Tập ${part.fromEp}–${part.toEp}`}
+            </Text>
+            <Text style={[styles.partRowSub, { fontSize: rs(11), marginTop: rs(2) }]}>
+              ~{Math.max(1, Math.round(part.durationSec / 60))} phút · Ước tính{' '}
+              {formatBytes(part.estimatedBytes)}
+            </Text>
+          </View>
+          {existingStatus ? (
+            <View
+              style={[
+                styles.statusBadge,
+                {
+                  paddingHorizontal: rs(8),
+                  paddingVertical: rs(3),
+                  borderRadius: rs(8),
+                },
+              ]}
+            >
+              <Text style={[styles.statusBadgeText, { fontSize: rs(10) }]}>
+                {existingStatus === 'completed'
+                  ? 'Đã tải'
+                  : existingStatus === 'downloading'
+                    ? 'Đang tải'
+                    : existingStatus === 'queued'
+                      ? 'Chờ tải'
+                      : 'Tạm dừng'}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    },
+    [getPartExistingStatus, selectedPartNos, togglePart, rs],
+  );
 
   const selectedPartsList = useMemo(
     () => plannedParts.filter(p => selectedPartNos.includes(p.partNo)),
@@ -351,7 +440,10 @@ export default function TutienhoiDownloadSheet({
             ? activeVoice?.label || 'Lồng tiếng'
             : 'Vietsub (Tiếng gốc)',
         resolution: selectedResolution,
-        audioTrackId: mode === 'dub' ? activeVoice?.audioTrackId : originalAudio?.stableRenditionId,
+        audioTrackId:
+          mode === 'dub'
+            ? activeVoice?.audioTrackId
+            : originalAudio?.stableRenditionId,
         audioName: mode === 'dub' ? activeVoice?.audioName : originalAudio?.name,
         audioHlsUrl: mode === 'dub' ? activeVoice?.hlsUrl : null,
         subtitleUrl: mode === 'vietsub' ? viSubtitle?.url || null : null,
@@ -360,7 +452,10 @@ export default function TutienhoiDownloadSheet({
       setSelectedPartNos([]);
       onEnqueued();
     } catch (err: any) {
-      Alert.alert('Không thể thêm vào hàng đợi', err?.message || 'Lỗi không xác định');
+      Alert.alert(
+        'Không thể thêm vào hàng đợi',
+        err?.message || 'Lỗi không xác định',
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -386,7 +481,7 @@ export default function TutienhoiDownloadSheet({
         >
           {/* Header */}
           <View style={styles.header}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: rs(8) }}>
+            <View style={[styles.rowCenter, { gap: rs(8) }]}>
               <Film color={COLORS.primary} size={rs(20)} />
               <Text style={[styles.headerTitle, { fontSize: rs(16) }]}>
                 Tùy chọn tải phim offline
@@ -398,310 +493,284 @@ export default function TutienhoiDownloadSheet({
           </View>
 
           {isAnalyzing ? (
-            <View style={{ paddingVertical: rs(40), alignItems: 'center', gap: rs(10) }}>
+            <View style={[styles.centerBox, { paddingVertical: rs(40), gap: rs(10) }]}>
               <ActivityIndicator size="large" color={COLORS.primary} />
-              <Text style={{ color: COLORS.inkSoft, fontSize: rs(13), fontWeight: '600' }}>
+              <Text style={[styles.analyzingText, { fontSize: rs(13) }]}>
                 Đang phân tích luồng video, âm thanh và ước tính dung lượng...
               </Text>
             </View>
           ) : analyzeError ? (
-            <View style={{ paddingVertical: rs(32), alignItems: 'center', gap: rs(10) }}>
+            <View style={[styles.centerBox, { paddingVertical: rs(32), gap: rs(10) }]}>
               <AlertTriangle color={COLORS.danger} size={rs(32)} />
-              <Text style={{ color: COLORS.ink, fontSize: rs(14), fontWeight: '700', textAlign: 'center' }}>
+              <Text style={[styles.errorText, { fontSize: rs(14) }]}>
                 {analyzeError}
               </Text>
             </View>
           ) : (
-            <ScrollView
+            <FlatList
+              data={plannedParts}
+              keyExtractor={item => String(item.partNo)}
+              renderItem={renderPartItem}
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ gap: rs(14), paddingBottom: rs(12) }}
-            >
-              {/* Movie Info Card */}
-              {movie && (
-                <View style={[styles.movieCard, { padding: rs(10), borderRadius: rs(14), gap: rs(10) }]}>
-                  {movie.posterUrl ? (
-                    <Image
-                      source={{ uri: movie.posterUrl }}
-                      style={{ width: rs(48), height: rs(68), borderRadius: rs(8), backgroundColor: '#EEE' }}
-                    />
-                  ) : null}
-                  <View style={{ flex: 1, justifyContent: 'center' }}>
-                    <Text numberOfLines={2} style={{ color: COLORS.ink, fontSize: rs(14), fontWeight: '800' }}>
-                      {movie.title}
-                    </Text>
-                    <Text style={{ color: COLORS.inkSoft, fontSize: rs(12), marginTop: rs(3), fontWeight: '600' }}>
-                      Tổng cộng {movie.playback.episodes.length} tập
-                    </Text>
-                  </View>
-                </View>
-              )}
-
-              {/* 1. Mode: Lồng tiếng vs Vietsub */}
-              <View>
-                <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
-                  1. Loại bản phim
-                </Text>
-                <View style={{ flexDirection: 'row', gap: rs(8) }}>
-                  <Pressable
-                    disabled={!hasDub}
-                    onPress={() => {
-                      setMode('dub');
-                      setSelectedPartNos([]);
-                    }}
-                    style={[
-                      styles.chip,
-                      mode === 'dub' && styles.chipActive,
-                      !hasDub && styles.chipDisabled,
-                      { flex: 1, paddingVertical: rs(10), borderRadius: rs(12) },
-                    ]}
-                  >
-                    <Volume2
-                      size={rs(15)}
-                      color={mode === 'dub' ? '#FFF' : COLORS.ink}
-                      style={{ marginRight: rs(6) }}
-                    />
-                    <Text
+              initialNumToRender={12}
+              maxToRenderPerBatch={15}
+              windowSize={5}
+              contentContainerStyle={{ paddingBottom: rs(12) }}
+              ListHeaderComponent={
+                <View style={{ gap: rs(14), marginBottom: rs(8) }}>
+                  {/* Movie Info Card */}
+                  {movie && (
+                    <View
                       style={[
-                        styles.chipText,
-                        mode === 'dub' && styles.chipTextActive,
-                        { fontSize: rs(13) },
+                        styles.movieCard,
+                        { padding: rs(10), borderRadius: rs(14), gap: rs(10) },
                       ]}
                     >
-                      Lồng tiếng {!hasDub ? '(Không có)' : ''}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    disabled={!hasVietsub}
-                    onPress={() => {
-                      setMode('vietsub');
-                      setSelectedPartNos([]);
-                    }}
-                    style={[
-                      styles.chip,
-                      mode === 'vietsub' && styles.chipActive,
-                      !hasVietsub && styles.chipDisabled,
-                      { flex: 1, paddingVertical: rs(10), borderRadius: rs(12) },
-                    ]}
-                  >
-                    <Subtitles
-                      size={rs(15)}
-                      color={mode === 'vietsub' ? '#FFF' : COLORS.ink}
-                      style={{ marginRight: rs(6) }}
-                    />
-                    <Text
-                      style={[
-                        styles.chipText,
-                        mode === 'vietsub' && styles.chipTextActive,
-                        { fontSize: rs(13) },
-                      ]}
-                    >
-                      Vietsub {!hasVietsub ? '(Không có)' : ''}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Voice Picker when mode === 'dub' */}
-                {mode === 'dub' && voiceOptions.length > 0 && (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: rs(8), marginTop: rs(8) }}>
-                    {voiceOptions.map(v => {
-                      const active = (activeVoice?.key || '') === v.key;
-                      return (
-                        <Pressable
-                          key={v.key}
-                          onPress={() => {
-                            setSelectedVoiceKey(v.key);
-                            setSelectedPartNos([]);
-                          }}
+                      {movie.posterUrl ? (
+                        <Image
+                          source={{ uri: movie.posterUrl }}
                           style={[
-                            styles.subChip,
-                            active && styles.subChipActive,
-                            { paddingVertical: rs(7), paddingHorizontal: rs(12), borderRadius: rs(12) },
+                            styles.posterThumb,
+                            { width: rs(48), height: rs(68), borderRadius: rs(8) },
+                          ]}
+                        />
+                      ) : null}
+                      <View style={styles.movieInfoCol}>
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.movieTitle, { fontSize: rs(14) }]}
+                        >
+                          {movie.title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.movieEpCount,
+                            { fontSize: rs(12), marginTop: rs(3) },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.chipText,
-                              active && styles.chipTextActive,
-                              { fontSize: rs(12) },
-                            ]}
-                          >
-                            {v.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
+                          Tổng cộng {movie.playback.episodes.length} tập
+                        </Text>
+                      </View>
+                    </View>
+                  )}
 
-              {/* 2. Quality */}
-              <View>
-                <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
-                  2. Chất lượng hình ảnh
-                </Text>
-                <View style={{ flexDirection: 'row', gap: rs(8) }}>
-                  {resolutionOptions.map(res => {
-                    const resKey = res.resolution || `${res.height}p`;
-                    const label = res.height ? `${res.height}p` : resKey;
-                    const active = selectedResolution === resKey;
-                    return (
+                  {/* 1. Mode */}
+                  <View>
+                    <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
+                      1. Loại bản phim
+                    </Text>
+                    <View style={[styles.row, { gap: rs(8) }]}>
                       <Pressable
-                        key={resKey}
+                        disabled={!hasDub}
                         onPress={() => {
-                          setSelectedResolution(resKey);
+                          setMode('dub');
                           setSelectedPartNos([]);
                         }}
                         style={[
                           styles.chip,
-                          active && styles.chipActive,
-                          { paddingVertical: rs(8), paddingHorizontal: rs(16), borderRadius: rs(12) },
+                          styles.flexOne,
+                          mode === 'dub' && styles.chipActive,
+                          !hasDub && styles.chipDisabled,
+                          { paddingVertical: rs(10), borderRadius: rs(12) },
                         ]}
                       >
+                        <Volume2
+                          size={rs(15)}
+                          color={mode === 'dub' ? '#FFF' : COLORS.ink}
+                          style={{ marginRight: rs(6) }}
+                        />
                         <Text
                           style={[
                             styles.chipText,
-                            active && styles.chipTextActive,
+                            mode === 'dub' && styles.chipTextActive,
                             { fontSize: rs(13) },
                           ]}
                         >
-                          {label}
+                          Lồng tiếng {!hasDub ? '(Không có)' : ''}
                         </Text>
                       </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
 
-              {/* 3. Chunk size */}
-              <View>
-                <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
-                  3. Chia phần theo số tập
-                </Text>
-                <View style={{ flexDirection: 'row', gap: rs(8) }}>
-                  {TUTIENHOI_CONFIG.CHUNK_SIZES.map(size => {
-                    const active = chunkSize === size;
-                    return (
                       <Pressable
-                        key={size}
+                        disabled={!hasVietsub}
                         onPress={() => {
-                          setChunkSize(size);
+                          setMode('vietsub');
                           setSelectedPartNos([]);
                         }}
                         style={[
                           styles.chip,
-                          active && styles.chipActive,
-                          { flex: 1, paddingVertical: rs(8), borderRadius: rs(12) },
+                          styles.flexOne,
+                          mode === 'vietsub' && styles.chipActive,
+                          !hasVietsub && styles.chipDisabled,
+                          { paddingVertical: rs(10), borderRadius: rs(12) },
                         ]}
                       >
+                        <Subtitles
+                          size={rs(15)}
+                          color={mode === 'vietsub' ? '#FFF' : COLORS.ink}
+                          style={{ marginRight: rs(6) }}
+                        />
                         <Text
                           style={[
                             styles.chipText,
-                            active && styles.chipTextActive,
-                            { fontSize: rs(12) },
+                            mode === 'vietsub' && styles.chipTextActive,
+                            { fontSize: rs(13) },
                           ]}
                         >
-                          {size} tập
+                          Vietsub {!hasVietsub ? '(Không có)' : ''}
                         </Text>
                       </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
+                    </View>
 
-              {/* 4. Parts list */}
-              <View>
-                <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
-                  4. Chọn các phần muốn tải ({selectedPartNos.length} phần đã chọn)
-                </Text>
-                <View style={{ gap: rs(8) }}>
-                  {plannedParts.map(part => {
-                    const existingStatus = getPartExistingStatus(part);
-                    const isLocked =
-                      existingStatus === 'completed' ||
-                      existingStatus === 'downloading' ||
-                      existingStatus === 'queued';
-                    const isSelected = selectedPartNos.includes(part.partNo);
+                    {mode === 'dub' && voiceOptions.length > 0 && (
+                      <View style={[styles.wrapRow, { gap: rs(8), marginTop: rs(8) }]}>
+                        {voiceOptions.map(v => {
+                          const active = (activeVoice?.key || '') === v.key;
+                          return (
+                            <Pressable
+                              key={v.key}
+                              onPress={() => {
+                                setSelectedVoiceKey(v.key);
+                                setSelectedPartNos([]);
+                              }}
+                              style={[
+                                styles.subChip,
+                                active && styles.subChipActive,
+                                {
+                                  paddingVertical: rs(7),
+                                  paddingHorizontal: rs(12),
+                                  borderRadius: rs(12),
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.chipText,
+                                  active && styles.chipTextActive,
+                                  { fontSize: rs(12) },
+                                ]}
+                              >
+                                {v.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
 
-                    return (
-                      <Pressable
-                        key={part.partNo}
-                        disabled={isLocked}
-                        onPress={() => togglePart(part.partNo)}
-                        style={[
-                          styles.partRow,
-                          isSelected && styles.partRowSelected,
-                          isLocked && styles.partRowLocked,
-                          { padding: rs(11), borderRadius: rs(12) },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.checkbox,
-                            isSelected && styles.checkboxSelected,
-                            isLocked && styles.checkboxDone,
-                            { width: rs(20), height: rs(20), borderRadius: rs(6) },
-                          ]}
-                        >
-                          {(isSelected || existingStatus === 'completed') && (
-                            <Check color="#FFF" size={rs(13)} strokeWidth={3} />
-                          )}
-                        </View>
-                        <View style={{ flex: 1, marginLeft: rs(10) }}>
-                          <Text style={{ color: COLORS.ink, fontSize: rs(13), fontWeight: '700' }}>
-                            {part.fromEp === part.toEp
-                              ? `Tập ${part.fromEp}`
-                              : `Phần ${part.partNo}: Tập ${part.fromEp}–${part.toEp}`}
-                          </Text>
-                          <Text style={{ color: COLORS.inkSoft, fontSize: rs(11), marginTop: rs(2) }}>
-                            ~{Math.max(1, Math.round(part.durationSec / 60))} phút · Ước tính{' '}
-                            {formatBytes(part.estimatedBytes)}
-                          </Text>
-                        </View>
-                        {existingStatus ? (
-                          <View style={[styles.statusBadge, { paddingHorizontal: rs(8), paddingVertical: rs(3), borderRadius: rs(8) }]}>
-                            <Text style={{ fontSize: rs(10), fontWeight: '800', color: COLORS.primaryDark }}>
-                              {existingStatus === 'completed'
-                                ? 'Đã tải'
-                                : existingStatus === 'downloading'
-                                  ? 'Đang tải'
-                                  : existingStatus === 'queued'
-                                    ? 'Chờ tải'
-                                    : 'Tạm dừng'}
+                  {/* 2. Quality */}
+                  <View>
+                    <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
+                      2. Chất lượng hình ảnh
+                    </Text>
+                    <View style={[styles.row, { gap: rs(8) }]}>
+                      {resolutionOptions.map(res => {
+                        const resKey = res.resolution || `${res.height}p`;
+                        const label = res.height ? `${res.height}p` : resKey;
+                        const active = selectedResolution === resKey;
+                        return (
+                          <Pressable
+                            key={resKey}
+                            onPress={() => {
+                              setSelectedResolution(resKey);
+                              setSelectedPartNos([]);
+                            }}
+                            style={[
+                              styles.chip,
+                              active && styles.chipActive,
+                              {
+                                paddingVertical: rs(8),
+                                paddingHorizontal: rs(16),
+                                borderRadius: rs(12),
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.chipText,
+                                active && styles.chipTextActive,
+                                { fontSize: rs(13) },
+                              ]}
+                            >
+                              {label}
                             </Text>
-                          </View>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* 3. Chunk size */}
+                  <View>
+                    <Text style={[styles.label, { fontSize: rs(13), marginBottom: rs(6) }]}>
+                      3. Chia phần theo số tập
+                    </Text>
+                    <View style={[styles.row, { gap: rs(8) }]}>
+                      {TUTIENHOI_CONFIG.CHUNK_SIZES.map(size => {
+                        const active = chunkSize === size;
+                        return (
+                          <Pressable
+                            key={size}
+                            onPress={() => {
+                              setChunkSize(size);
+                              setSelectedPartNos([]);
+                            }}
+                            style={[
+                              styles.chip,
+                              styles.flexOne,
+                              active && styles.chipActive,
+                              { paddingVertical: rs(8), borderRadius: rs(12) },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.chipText,
+                                active && styles.chipTextActive,
+                                { fontSize: rs(12) },
+                              ]}
+                            >
+                              {size} tập
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* 4. Parts list header */}
+                  <Text style={[styles.label, { fontSize: rs(13) }]}>
+                    4. Chọn các phần muốn tải ({selectedPartNos.length} phần đã chọn)
+                  </Text>
                 </View>
-              </View>
-            </ScrollView>
+              }
+            />
           )}
 
-          {/* Footer: Disk space & Start Download */}
+          {/* Footer */}
           {!isAnalyzing && !analyzeError && (
             <View style={[styles.footer, { paddingTop: rs(10), gap: rs(8) }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: rs(5) }}>
-                  <HardDrive size={rs(14)} color={isInsufficientSpace ? COLORS.danger : COLORS.inkSoft} />
+              <View style={styles.footerInfoRow}>
+                <View style={[styles.rowCenter, { gap: rs(5) }]}>
+                  <HardDrive
+                    size={rs(14)}
+                    color={isInsufficientSpace ? COLORS.danger : COLORS.inkSoft}
+                  />
                   <Text
-                    style={{
-                      fontSize: rs(12),
-                      fontWeight: '700',
-                      color: isInsufficientSpace ? COLORS.danger : COLORS.inkSoft,
-                    }}
+                    style={[
+                      isInsufficientSpace ? styles.diskDanger : styles.diskNormal,
+                      { fontSize: rs(12) },
+                    ]}
                   >
                     Còn trống: {formatBytes(freeDiskBytes)}
                   </Text>
                 </View>
-                <Text style={{ fontSize: rs(12), fontWeight: '800', color: COLORS.ink }}>
+                <Text style={[styles.selectedSizeText, { fontSize: rs(12) }]}>
                   Đã chọn: {formatBytes(totalSelectedBytes)}
                 </Text>
               </View>
 
               {isInsufficientSpace && (
-                <Text style={{ color: COLORS.danger, fontSize: rs(11), fontWeight: '700' }}>
+                <Text style={[styles.diskDanger, { fontSize: rs(11) }]}>
                   Không đủ dung lượng trống (cần chừa tối thiểu 500 MB an toàn).
                 </Text>
               )}
@@ -720,11 +789,19 @@ export default function TutienhoiDownloadSheet({
                 ]}
               >
                 {isSubmitting ? (
-                  <ActivityIndicator color="#FFF" size="small" style={{ marginRight: rs(8) }} />
+                  <ActivityIndicator
+                    color="#FFF"
+                    size="small"
+                    style={{ marginRight: rs(8) }}
+                  />
                 ) : (
-                  <Download color="#FFF" size={rs(18)} style={{ marginRight: rs(8) }} />
+                  <Download
+                    color="#FFF"
+                    size={rs(18)}
+                    style={{ marginRight: rs(8) }}
+                  />
                 )}
-                <Text style={{ color: '#FFF', fontSize: rs(15), fontWeight: '800' }}>
+                <Text style={[styles.submitBtnText, { fontSize: rs(15) }]}>
                   {selectedPartNos.length > 0
                     ? `Bắt đầu tải (${selectedPartNos.length} phần)`
                     : 'Chọn ít nhất 1 phần để tải'}
@@ -739,6 +816,23 @@ export default function TutienhoiDownloadSheet({
 }
 
 const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
+  row: {
+    flexDirection: 'row',
+  },
+  rowCenter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  wrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  centerBox: {
+    alignItems: 'center',
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.52)',
@@ -762,11 +856,35 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     fontWeight: '900',
   },
+  analyzingText: {
+    color: COLORS.inkSoft,
+    fontWeight: '600',
+  },
+  errorText: {
+    color: COLORS.ink,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   movieCard: {
     flexDirection: 'row',
     backgroundColor: COLORS.surface,
     borderWidth: 1.5,
     borderColor: COLORS.border,
+  },
+  posterThumb: {
+    backgroundColor: '#EEE',
+  },
+  movieInfoCol: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  movieTitle: {
+    color: COLORS.ink,
+    fontWeight: '800',
+  },
+  movieEpCount: {
+    color: COLORS.inkSoft,
+    fontWeight: '600',
   },
   label: {
     color: COLORS.ink,
@@ -817,6 +935,13 @@ const styles = StyleSheet.create({
   partRowLocked: {
     opacity: 0.65,
   },
+  partRowTitle: {
+    color: COLORS.ink,
+    fontWeight: '700',
+  },
+  partRowSub: {
+    color: COLORS.inkSoft,
+  },
   checkbox: {
     borderWidth: 2,
     borderColor: COLORS.borderStrong,
@@ -835,9 +960,30 @@ const styles = StyleSheet.create({
   statusBadge: {
     backgroundColor: COLORS.primarySoft,
   },
+  statusBadgeText: {
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
   footer: {
     borderTopWidth: 1.5,
     borderTopColor: COLORS.border,
+  },
+  footerInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  diskNormal: {
+    fontWeight: '700',
+    color: COLORS.inkSoft,
+  },
+  diskDanger: {
+    fontWeight: '700',
+    color: COLORS.danger,
+  },
+  selectedSizeText: {
+    fontWeight: '800',
+    color: COLORS.ink,
   },
   submitBtn: {
     flexDirection: 'row',
@@ -850,5 +996,9 @@ const styles = StyleSheet.create({
   },
   submitBtnDisabled: {
     opacity: 0.45,
+  },
+  submitBtnText: {
+    color: '#FFF',
+    fontWeight: '800',
   },
 });

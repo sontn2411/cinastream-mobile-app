@@ -4,14 +4,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MovieItem } from '../types/movie';
 import { getImageSrc } from '../utils/image';
 import {
-  BASE_DOWNLOAD_DIR,
   cancelAndDeleteHlsDownloadJob,
   cleanupOrphanedDownloads,
   downloadAndSaveMoviePoster,
   getEpisodeDownloadDir,
+  getMoviePosterPath,
   pauseHlsDownloadJob,
   removeMoviePoster,
-  safeUnlink,
   sanitizeFolderName,
   startHlsDownloadJob,
 } from '../services/hlsDownloader';
@@ -404,6 +403,9 @@ export const useDownloadStore = create<DownloadState>()(
               payload.serverIndex,
               payload.episodeSlug,
             );
+            if (newItems.some(item => item.id === id)) {
+              continue;
+            }
             const existing = currentList.find(d => d.id === id);
             if (
               existing &&
@@ -509,7 +511,8 @@ export const useDownloadStore = create<DownloadState>()(
           if (
             !target ||
             target.status === 'downloading' ||
-            target.status === 'queued'
+            target.status === 'queued' ||
+            target.status === 'completed'
           ) {
             return;
           }
@@ -600,20 +603,33 @@ export const useDownloadStore = create<DownloadState>()(
         if (!state) {
           return;
         }
-        // Convert any interrupted 'downloading' or 'queued' items to 'paused'
+        // Rebuild runtime paths from current DocumentDir (safe across iOS container UUID changes)
+        // and convert any interrupted 'downloading' or 'queued' items to 'paused'
         const updated = state.downloads.map(item => {
+          const directoryPath = getEpisodeDownloadDir(item.id);
+          const localManifestPath = `file://${directoryPath}/local.m3u8`;
+          const localPosterPath =
+            item.localPosterPath && item.movie?.slug
+              ? `file://${getMoviePosterPath(item.movie.slug)}`
+              : item.localPosterPath;
+          const base = {
+            ...item,
+            directoryPath,
+            localManifestPath,
+            localPosterPath,
+          };
           if (item.status === 'downloading' || item.status === 'queued') {
-            return { ...item, status: 'paused' as const };
+            return { ...base, status: 'paused' as const };
           }
           if (item.status === 'failed') {
             return {
-              ...item,
+              ...base,
               progress: 0,
               downloadedSegments: 0,
               downloadedBytes: 0,
             };
           }
-          return item;
+          return base;
         });
 
         useDownloadStore.setState({ downloads: updated });

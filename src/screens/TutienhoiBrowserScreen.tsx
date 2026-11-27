@@ -63,8 +63,18 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
   const [isLoading, setIsLoading] = useState(true);
 
   const [isScanning, setIsScanning] = useState(false);
+  const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scannedMovie, setScannedMovie] = useState<TutienhoiMovieMeta | null>(null);
   const [isSheetVisible, setIsSheetVisible] = useState(false);
+
+  const clearScanTimeout = useCallback(() => {
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearScanTimeout, [clearScanTimeout]);
 
   const isWatchPage = isMovieWatchUrl(currentUrl);
 
@@ -95,18 +105,28 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
   }, []);
 
   const handleScanMovie = useCallback(() => {
+    if (!webViewRef.current) return;
+    clearScanTimeout();
     setIsScanning(true);
+    scanTimeoutRef.current = setTimeout(() => {
+      setIsScanning(false);
+      Alert.alert(
+        'Quét quá thời gian',
+        'Trang phản hồi chậm hoặc vừa chuyển trang. Vui lòng thử quét lại.',
+      );
+    }, 15000);
     // Pause any playing HTML5 video in WebView to prevent UI lag while scanning/downloading
-    webViewRef.current?.injectJavaScript(
+    webViewRef.current.injectJavaScript(
       `(function(){try{document.querySelectorAll('video').forEach(function(v){v.pause();});}catch(e){}})();true;`,
     );
-    webViewRef.current?.injectJavaScript(ACTIVE_SCAN_SCRIPT);
-  }, []);
+    webViewRef.current.injectJavaScript(ACTIVE_SCAN_SCRIPT);
+  }, [clearScanTimeout]);
 
   const handleMessage = useCallback((event: any) => {
     try {
       const msg: WebViewScanMessage = JSON.parse(event.nativeEvent.data);
       if (msg.type !== 'SCAN_RESULT') return;
+      clearScanTimeout();
       setIsScanning(false);
 
       if (msg.ok && msg.playback.hls_url) {
@@ -162,7 +182,7 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
     } catch {
       setIsScanning(false);
     }
-  }, [currentUrl, pageTitle]);
+  }, [clearScanTimeout, currentUrl, pageTitle]);
 
   const handleOpenDownloads = useCallback(() => {
     navigation.navigate('TutienhoiDownloads');

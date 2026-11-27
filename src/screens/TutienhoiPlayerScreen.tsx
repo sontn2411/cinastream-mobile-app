@@ -60,13 +60,25 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
   const [hasError, setHasError] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [showEpisodeList, setShowEpisodeList] = useState(false);
-  const [awaitingResumeChoice, setAwaitingResumeChoice] = useState(false);
+
+  const hasInitialSavedProgress = useMemo(() => {
+    if (!part) return false;
+    const lastEp = part.episodes[part.episodes.length - 1];
+    const partEndSec = lastEp ? lastEp.localStart + lastEp.duration : Infinity;
+    const isNearEnd =
+      Number.isFinite(partEndSec) && part.lastPositionSec >= partEndSec - 5;
+    return !isNearEnd && part.lastPositionSec > part.trimStart + 5;
+  }, [part]);
+
+  const [awaitingResumeChoice, setAwaitingResumeChoice] = useState(
+    hasInitialSavedProgress,
+  );
+  const awaitingResumeChoiceRef = useRef(hasInitialSavedProgress);
 
   const hasInitialSeeked = useRef(false);
   const lastSavedTimeRef = useRef(0);
   const latestTimeRef = useRef(0);
 
-  // Next completed part for seamless continuation
   const nextPart = useMemo(() => {
     if (!part) return null;
     return (
@@ -81,7 +93,6 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
     );
   }, [allParts, part]);
 
-  // Current episode based on localStart <= currentTime < localStart + duration
   const currentEpisodeIndex = useMemo(() => {
     if (!part || !part.episodes.length) return 0;
     const idx = part.episodes.findIndex(
@@ -94,10 +105,9 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
 
   const currentEpisode = part?.episodes[currentEpisodeIndex];
 
-  // Save position ONLY on unmount (or when switching partId)
   useEffect(() => {
     return () => {
-      if (latestTimeRef.current > 0) {
+      if (!awaitingResumeChoiceRef.current && latestTimeRef.current > 0) {
         updateLastPosition(partId, latestTimeRef.current);
       }
     };
@@ -123,6 +133,7 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
           ? `Tập ${savedEp.no} (${formatPlayerTime(savedPos - savedEp.localStart)})`
           : formatPlayerTime(savedPos - part.trimStart);
 
+        awaitingResumeChoiceRef.current = true;
         setAwaitingResumeChoice(true);
         showAppAlert(
           'Tiếp tục xem?',
@@ -137,6 +148,7 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
                 latestTimeRef.current = part.trimStart;
                 lastSavedTimeRef.current = part.trimStart;
                 updateLastPosition(part.id, part.trimStart);
+                awaitingResumeChoiceRef.current = false;
                 setAwaitingResumeChoice(false);
               },
             },
@@ -148,20 +160,26 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
                 setCurrentTime(savedPos);
                 latestTimeRef.current = savedPos;
                 lastSavedTimeRef.current = savedPos;
+                awaitingResumeChoiceRef.current = false;
                 setAwaitingResumeChoice(false);
               },
             },
           ],
           'info',
         );
-      } else if (part.trimStart > 0) {
-        videoRef.current?.seek(part.trimStart);
+      } else {
+        awaitingResumeChoiceRef.current = false;
+        setAwaitingResumeChoice(false);
+        if (part.trimStart > 0) {
+          videoRef.current?.seek(part.trimStart);
+        }
       }
     }
   }, [part, updateLastPosition]);
 
   const handleProgress = useCallback(
     (data: OnProgressData) => {
+      if (awaitingResumeChoiceRef.current) return;
       const t = data.currentTime;
       setCurrentTime(t);
       latestTimeRef.current = t;
@@ -196,6 +214,8 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
       const target = part.episodes[index];
       videoRef.current?.seek(target.localStart);
       setCurrentTime(target.localStart);
+      latestTimeRef.current = target.localStart;
+      lastSavedTimeRef.current = target.localStart;
       setShowEpisodeList(false);
     },
     [part],
@@ -218,14 +238,22 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
     return (
       <View style={[styles.container, styles.center]}>
         <AlertCircle color={COLORS.danger} size={rs(36)} />
-        <Text style={{ color: '#FFF', fontSize: rs(15), fontWeight: '800', marginTop: rs(10) }}>
+        <Text style={[styles.whiteBoldText, { fontSize: rs(15), marginTop: rs(10) }]}>
           Không tìm thấy dữ liệu phần phim offline này
         </Text>
         <Pressable
           onPress={() => navigation.goBack()}
-          style={[styles.backPill, { marginTop: rs(16), paddingHorizontal: rs(18), paddingVertical: rs(10), borderRadius: rs(12) }]}
+          style={[
+            styles.backPill,
+            {
+              marginTop: rs(16),
+              paddingHorizontal: rs(18),
+              paddingVertical: rs(10),
+              borderRadius: rs(12),
+            },
+          ]}
         >
-          <Text style={{ color: '#FFF', fontWeight: '800' }}>Quay lại</Text>
+          <Text style={styles.whiteBoldText}>Quay lại</Text>
         </Pressable>
       </View>
     );
@@ -266,13 +294,13 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
       {hasError && (
         <View style={styles.centerOverlay}>
           <AlertCircle color={COLORS.danger} size={rs(36)} />
-          <Text style={{ color: '#FFF', fontSize: rs(14), fontWeight: '800', marginTop: rs(8) }}>
+          <Text style={[styles.whiteBoldText, { fontSize: rs(14), marginTop: rs(8) }]}>
             Không thể phát file HLS cục bộ
           </Text>
         </View>
       )}
 
-      {/* Top Overlay: Back + Title + "Đang xem Tập X" + Prev/Next/List */}
+      {/* Top Overlay */}
       <View
         style={[
           styles.topBar,
@@ -282,12 +310,15 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
         <Pressable
           onPress={() => navigation.goBack()}
           hitSlop={10}
-          style={[styles.overlayBtn, { width: rs(36), height: rs(36), borderRadius: rs(18) }]}
+          style={[
+            styles.overlayBtn,
+            { width: rs(36), height: rs(36), borderRadius: rs(18) },
+          ]}
         >
           <ArrowLeft color="#FFF" size={rs(18)} />
         </Pressable>
 
-        <View style={{ flex: 1 }}>
+        <View style={styles.flexOne}>
           <Text numberOfLines={1} style={[styles.movieTitle, { fontSize: rs(14) }]}>
             {movie?.title || 'Phim Offline'}
           </Text>
@@ -304,7 +335,7 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
           style={[
             styles.overlayBtn,
             { width: rs(34), height: rs(34), borderRadius: rs(17) },
-            currentEpisodeIndex <= 0 && { opacity: 0.35 },
+            currentEpisodeIndex <= 0 && styles.btnDimmed,
           ]}
         >
           <SkipBack color="#FFF" size={rs(16)} />
@@ -316,7 +347,7 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
           style={[
             styles.overlayBtn,
             { width: rs(34), height: rs(34), borderRadius: rs(17) },
-            currentEpisodeIndex >= part.episodes.length - 1 && { opacity: 0.35 },
+            currentEpisodeIndex >= part.episodes.length - 1 && styles.btnDimmed,
           ]}
         >
           <SkipForward color="#FFF" size={rs(16)} />
@@ -324,12 +355,19 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
 
         <Pressable
           onPress={() => setShowEpisodeList(true)}
-          style={[styles.overlayBtn, { paddingHorizontal: rs(10), height: rs(34), borderRadius: rs(17), flexDirection: 'row', gap: rs(4) }]}
+          style={[
+            styles.overlayBtn,
+            styles.epListBtn,
+            {
+              paddingHorizontal: rs(10),
+              height: rs(34),
+              borderRadius: rs(17),
+              gap: rs(4),
+            },
+          ]}
         >
           <List color="#FFF" size={rs(15)} />
-          <Text style={{ color: '#FFF', fontSize: rs(12), fontWeight: '800' }}>
-            Tập
-          </Text>
+          <Text style={[styles.whiteBoldText, { fontSize: rs(12) }]}>Tập</Text>
         </Pressable>
       </View>
 
@@ -342,15 +380,15 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
       >
         <View style={styles.epModalBackdrop}>
           <View style={[styles.epModalCard, { padding: rs(16), borderRadius: rs(18) }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: rs(12) }}>
-              <Text style={{ color: COLORS.ink, fontSize: rs(15), fontWeight: '900' }}>
+            <View style={[styles.epModalHeader, { marginBottom: rs(12) }]}>
+              <Text style={[styles.epModalTitle, { fontSize: rs(15) }]}>
                 Chọn tập trong phần này
               </Text>
               <Pressable onPress={() => setShowEpisodeList(false)} hitSlop={8}>
                 <X color={COLORS.inkMuted} size={rs(20)} />
               </Pressable>
             </View>
-            <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: rs(8) }}>
+            <ScrollView contentContainerStyle={[styles.epGrid, { gap: rs(8) }]}>
               {part.episodes.map((ep, idx) => {
                 const active = idx === currentEpisodeIndex;
                 return (
@@ -364,11 +402,10 @@ export default function TutienhoiPlayerScreen({ route, navigation }: Props) {
                     ]}
                   >
                     <Text
-                      style={{
-                        color: active ? '#FFF' : COLORS.ink,
-                        fontSize: rs(13),
-                        fontWeight: '800',
-                      }}
+                      style={[
+                        active ? styles.epPillTextActive : styles.epPillText,
+                        { fontSize: rs(13) },
+                      ]}
                     >
                       Tập {ep.no}
                     </Text>
@@ -388,6 +425,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.playerBg,
   },
+  flexOne: {
+    flex: 1,
+  },
   center: {
     justifyContent: 'center',
     alignItems: 'center',
@@ -396,6 +436,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  whiteBoldText: {
+    color: '#FFF',
+    fontWeight: '800',
   },
   topBar: {
     position: 'absolute',
@@ -409,6 +453,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.28)',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  btnDimmed: {
+    opacity: 0.35,
+  },
+  epListBtn: {
+    flexDirection: 'row',
   },
   movieTitle: {
     color: '#FFFFFF',
@@ -437,6 +487,19 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.card,
     maxHeight: '70%',
   },
+  epModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  epModalTitle: {
+    color: COLORS.ink,
+    fontWeight: '900',
+  },
+  epGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
   epPill: {
     backgroundColor: COLORS.surface,
     borderWidth: 1.5,
@@ -446,5 +509,13 @@ const styles = StyleSheet.create({
   epPillActive: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primaryDark,
+  },
+  epPillText: {
+    color: COLORS.ink,
+    fontWeight: '800',
+  },
+  epPillTextActive: {
+    color: '#FFF',
+    fontWeight: '800',
   },
 });

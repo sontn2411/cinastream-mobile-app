@@ -52,11 +52,36 @@ export const PASSIVE_HOOK_SCRIPT = `
 (function() {
   if (window.__TUTIENHOI_HOOKED__) return;
   window.__TUTIENHOI_HOOKED__ = true;
-  window.__CAPTURED_MEDIA__ = { m3u8Urls: [], srtUrls: [] };
+  window.__CAPTURED_MEDIA__ = { href: location.href, m3u8Urls: [], srtUrls: [] };
+
+  function resetIfUrlChanged() {
+    if (!window.__CAPTURED_MEDIA__ || window.__CAPTURED_MEDIA__.href !== location.href) {
+      window.__CAPTURED_MEDIA__ = { href: location.href, m3u8Urls: [], srtUrls: [] };
+    }
+  }
+
+  var origPushState = history.pushState;
+  if (origPushState) {
+    history.pushState = function() {
+      var res = origPushState.apply(this, arguments);
+      resetIfUrlChanged();
+      return res;
+    };
+  }
+  var origReplaceState = history.replaceState;
+  if (origReplaceState) {
+    history.replaceState = function() {
+      var res = origReplaceState.apply(this, arguments);
+      resetIfUrlChanged();
+      return res;
+    };
+  }
+  window.addEventListener('popstate', resetIfUrlChanged);
 
   function recordUrl(url) {
     try {
       if (typeof url !== 'string') return;
+      resetIfUrlChanged();
       if (url.indexOf('.m3u8') !== -1 && window.__CAPTURED_MEDIA__.m3u8Urls.indexOf(url) === -1) {
         window.__CAPTURED_MEDIA__.m3u8Urls.push(url);
       }

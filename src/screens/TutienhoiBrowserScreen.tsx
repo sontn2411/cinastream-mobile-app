@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   BackHandler,
+  LayoutChangeEvent,
+  PanResponder,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -66,6 +69,110 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
   const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scannedMovie, setScannedMovie] = useState<TutienhoiMovieMeta | null>(null);
   const [isSheetVisible, setIsSheetVisible] = useState(false);
+
+  // Draggable floating button state (anchored at bottom-right)
+  const baseBottom = insets.bottom + rs(20);
+  const baseRight = rs(16);
+  const dragMargin = rs(12);
+  const dragMetricsRef = useRef({
+    baseBottom,
+    baseRight,
+    dragMargin,
+    minBottom: insets.bottom + rs(12),
+    containerW: 0,
+    containerH: 0,
+    btnW: 0,
+    btnH: 0,
+  });
+  dragMetricsRef.current.baseBottom = baseBottom;
+  dragMetricsRef.current.baseRight = baseRight;
+  dragMetricsRef.current.dragMargin = dragMargin;
+  dragMetricsRef.current.minBottom = insets.bottom + rs(12);
+
+  const pan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const panOffsetRef = useRef({ x: 0, y: 0 });
+
+  const clampPan = useCallback((rawX: number, rawY: number) => {
+    const {
+      baseBottom: bBottom,
+      baseRight: bRight,
+      dragMargin: margin,
+      minBottom,
+      containerW,
+      containerH,
+      btnW,
+      btnH,
+    } = dragMetricsRef.current;
+
+    if (containerW <= 0 || containerH <= 0 || btnW <= 0 || btnH <= 0) {
+      return { x: rawX, y: rawY };
+    }
+
+    const minX = Math.min(0, -(containerW - bRight - btnW - margin));
+    const maxX = Math.max(0, bRight - margin);
+    const minY = Math.min(0, -(containerH - bBottom - btnH - margin));
+    const maxY = Math.max(0, bBottom - minBottom);
+
+    return {
+      x: Math.max(minX, Math.min(maxX, rawX)),
+      y: Math.max(minY, Math.min(maxY, rawY)),
+    };
+  }, []);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        Math.abs(gestureState.dx) > 6 || Math.abs(gestureState.dy) > 6,
+      onPanResponderMove: (_, gestureState) => {
+        const next = clampPan(
+          panOffsetRef.current.x + gestureState.dx,
+          panOffsetRef.current.y + gestureState.dy,
+        );
+        pan.setValue(next);
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        const next = clampPan(
+          panOffsetRef.current.x + gestureState.dx,
+          panOffsetRef.current.y + gestureState.dy,
+        );
+        panOffsetRef.current = next;
+        pan.setValue(next);
+      },
+      onPanResponderTerminate: (_, gestureState) => {
+        const next = clampPan(
+          panOffsetRef.current.x + gestureState.dx,
+          panOffsetRef.current.y + gestureState.dy,
+        );
+        panOffsetRef.current = next;
+        pan.setValue(next);
+      },
+    }),
+  ).current;
+
+  const handleWebViewContainerLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const { width, height } = e.nativeEvent.layout;
+      dragMetricsRef.current.containerW = width;
+      dragMetricsRef.current.containerH = height;
+      const clamped = clampPan(panOffsetRef.current.x, panOffsetRef.current.y);
+      panOffsetRef.current = clamped;
+      pan.setValue(clamped);
+    },
+    [clampPan, pan],
+  );
+
+  const handleFloatingBtnLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const { width, height } = e.nativeEvent.layout;
+      dragMetricsRef.current.btnW = width;
+      dragMetricsRef.current.btnH = height;
+      const clamped = clampPan(panOffsetRef.current.x, panOffsetRef.current.y);
+      panOffsetRef.current = clamped;
+      pan.setValue(clamped);
+    },
+    [clampPan, pan],
+  );
 
   const clearScanTimeout = useCallback(() => {
     if (scanTimeoutRef.current) {
@@ -274,7 +381,7 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
       </View>
 
       {/* Main WebView */}
-      <View style={styles.webViewContainer}>
+      <View style={styles.webViewContainer} onLayout={handleWebViewContainerLayout}>
         <SafeWebView
           ref={webViewRef}
           source={{ uri: TUTIENHOI_CONFIG.ORIGIN }}
@@ -296,8 +403,19 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
           </View>
         )}
 
-        {/* Floating Scan Button */}
-        <View style={[styles.floatingActionContainer, { bottom: insets.bottom + rs(20), right: rs(16) }]}>
+        {/* Draggable Floating Scan Button */}
+        <Animated.View
+          {...panResponder.panHandlers}
+          onLayout={handleFloatingBtnLayout}
+          style={[
+            styles.floatingActionContainer,
+            {
+              bottom: baseBottom,
+              right: baseRight,
+              transform: pan.getTranslateTransform(),
+            },
+          ]}
+        >
           <Pressable
             onPress={handleScanMovie}
             disabled={isScanning}
@@ -318,10 +436,10 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
               <Sparkles color="#FFFFFF" size={rs(18)} style={{ marginRight: rs(8) }} />
             )}
             <Text style={[styles.floatingBtnText, { fontSize: rs(14) }]}>
-              {isScanning ? 'Đang quét...' : 'Quét & Kiểm tra phim'}
+              {isScanning ? 'Đang quét...' : 'Quét phim'}
             </Text>
           </Pressable>
-        </View>
+        </Animated.View>
       </View>
 
       {/* Download Options Bottom Sheet */}

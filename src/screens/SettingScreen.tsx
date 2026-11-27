@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   DownloadCloud,
+  Film,
   History,
   Sparkles,
 } from 'lucide-react-native';
@@ -29,6 +30,10 @@ export default function SettingScreen({ navigation }: Props) {
 
   const handleGoFacebookDownload = useCallback(() => {
     navigation.navigate('FacebookDownload');
+  }, [navigation]);
+
+  const handleGoTutienhoi = useCallback(() => {
+    navigation.navigate('TutienhoiBrowser');
   }, [navigation]);
 
   return (
@@ -156,6 +161,48 @@ export default function SettingScreen({ navigation }: Props) {
           </View>
           <ChevronRight color={COLORS.inkMuted} size={rs(18)} />
         </Pressable>
+
+        {/* Item 3: Tải phim Tu Tiên Giới (tutienhoi.com) */}
+        <Pressable
+          onPress={handleGoTutienhoi}
+          style={({ pressed }) => [
+            styles.menuItem,
+            {
+              paddingVertical: rs(14),
+              paddingHorizontal: rs(14),
+              borderRadius: rs(18),
+              transform: [{ translateY: pressed ? 2 : 0 }],
+            },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Chuyển đến màn hình duyệt và tải phim Tu Tiên Giới"
+        >
+          <View style={[styles.menuItemLeft, { gap: rs(12) }]}>
+            <View
+              style={[
+                styles.menuIconContainer,
+                styles.tutienhoiIconContainer,
+                { width: rs(42), height: rs(42), borderRadius: rs(14) },
+              ]}
+            >
+              <Film color="#E11D48" size={rs(20)} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.menuItemTitle, { fontSize: rs(15) }]}>
+                Tải phim Tu Tiên Giới
+              </Text>
+              <Text
+                style={[
+                  styles.menuItemSubtitle,
+                  { fontSize: rs(12), marginTop: rs(2) },
+                ]}
+              >
+                Duyệt tutienhoi.com, quét phim & tải từng phần xem offline
+              </Text>
+            </View>
+          </View>
+          <ChevronRight color={COLORS.inkMuted} size={rs(18)} />
+        </Pressable>
       </View>
     </View>
   );
@@ -224,6 +271,10 @@ const styles = StyleSheet.create({
   historyIconContainer: {
     backgroundColor: COLORS.primarySoft,
     borderColor: COLORS.border,
+  },
+  tutienhoiIconContainer: {
+    backgroundColor: '#FFE4E6',
+    borderColor: '#FDA4AF',
   },
   menuItemTitle: {
     color: COLORS.ink,

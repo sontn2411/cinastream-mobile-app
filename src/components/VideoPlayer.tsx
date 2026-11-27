@@ -21,6 +21,7 @@ import {
   VolumeX,
 } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
+import { showAppAlert } from '../store/useDialogStore';
 import { useResponsive } from '../utils/responsive';
 
 interface Props {
@@ -84,6 +85,7 @@ function VideoPlayer({
   const [showControls, setShowControls] = useState(true);
   const [seekBarWidth, setSeekBarWidth] = useState(1);
   const [error, setError] = useState(false);
+  const [awaitingResumeChoice, setAwaitingResumeChoice] = useState(false);
 
   // New episode → flush previous episode progress, then reset state for the new episode
   useEffect(() => {
@@ -105,6 +107,7 @@ function VideoPlayer({
     setError(false);
     setBuffering(false);
     setShowControls(true);
+    setAwaitingResumeChoice(false);
   }, [uri, initialTime]);
 
   // Keep callback ref updated after episode transition effect
@@ -208,7 +211,7 @@ function VideoPlayer({
           source={videoSource}
           style={StyleSheet.absoluteFill}
           resizeMode="contain"
-          paused={!playing}
+          paused={!playing || awaitingResumeChoice}
           muted={muted}
           ignoreSilentSwitch="ignore"
           mixWithOthers="duck"
@@ -220,9 +223,45 @@ function VideoPlayer({
             setBuffering(false);
             if (initialTime && initialTime > 0 && !hasInitialSeeked.current) {
               hasInitialSeeked.current = true;
-              videoRef.current?.seek(initialTime);
-              currentTimeRef.current = initialTime;
-              setCurrentTime(initialTime);
+              const isNearEnd =
+                meta.duration > 0 && initialTime >= meta.duration - 5;
+              if (initialTime >= 5 && !isNearEnd) {
+                setAwaitingResumeChoice(true);
+                showAppAlert(
+                  'Tiếp tục xem?',
+                  `Bạn đã xem tới ${formatTime(initialTime)}. Bạn muốn xem tiếp từ đoạn này hay bắt đầu lại từ đầu?`,
+                  [
+                    {
+                      text: 'Bắt đầu lại',
+                      style: 'cancel',
+                      onPress: () => {
+                        videoRef.current?.seek(0);
+                        currentTimeRef.current = 0;
+                        setCurrentTime(0);
+                        lastSavedTime.current = 0;
+                        onProgressUpdateRef.current?.(0, meta.duration);
+                        setAwaitingResumeChoice(false);
+                      },
+                    },
+                    {
+                      text: 'Xem tiếp',
+                      style: 'default',
+                      onPress: () => {
+                        videoRef.current?.seek(initialTime);
+                        currentTimeRef.current = initialTime;
+                        setCurrentTime(initialTime);
+                        lastSavedTime.current = initialTime;
+                        setAwaitingResumeChoice(false);
+                      },
+                    },
+                  ],
+                  'info',
+                );
+              } else {
+                videoRef.current?.seek(0);
+                currentTimeRef.current = 0;
+                setCurrentTime(0);
+              }
             }
           }}
           onProgress={prog => {

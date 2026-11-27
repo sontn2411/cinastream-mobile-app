@@ -829,6 +829,14 @@ export async function cleanupOrphanedDownloads(
     const entries = await ReactNativeBlobUtil.fs.ls(BASE_DOWNLOAD_DIR);
     for (const folderName of entries) {
       const fullPath = `${BASE_DOWNLOAD_DIR}/${folderName}`;
+      // Preserve dedicated subdirectories managed by other download stores
+      if (
+        folderName === 'tutienhoi' ||
+        folderName === 'facebook' ||
+        folderName === '.nomedia'
+      ) {
+        continue;
+      }
       if (folderName === 'posters') {
         if (validMovieSlugs) {
           const posterFiles = await ReactNativeBlobUtil.fs.ls(fullPath);

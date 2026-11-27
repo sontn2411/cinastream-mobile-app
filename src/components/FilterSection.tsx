@@ -394,8 +394,7 @@ function FilterSection({
         <View style={[styles.rowCenter, { gap: rs(6) }]}>
           <Sparkles color={COLORS.primary} size={rs(14)} />
           <Text style={[styles.summaryText, { fontSize: rs(12.5) }]}>
-            Có <Text style={styles.summaryHighlight}>{totalItems}</Text> bộ phim
-            đang chờ bạn khám phá
+            Có <Text style={styles.summaryHighlight}>{totalItems}</Text> bộ phim 
           </Text>
         </View>
         <Pressable

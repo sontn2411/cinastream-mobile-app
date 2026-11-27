@@ -23,12 +23,17 @@ import {
   Pause,
   Play,
   RotateCw,
+  Sparkles,
   Trash2,
 } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { BottomTabParamList } from '../navigation/BottomTabNavigator';
 import { FacebookDownloadCard } from '../components/FacebookDownloadCard';
+import {
+  TutienhoiMovieDownloadCard,
+  TutienhoiMovieGroup,
+} from '../components/TutienhoiMovieDownloadCard';
 import {
   DownloadEpisodeItem,
   groupDownloadsByMovie,
@@ -37,6 +42,11 @@ import {
 } from '../store/useDownloadStore';
 import { showAppAlert } from '../store/useDialogStore';
 import { useFbDownloadStore, FbDownloadItem } from '../store/useFbDownloadStore';
+import {
+  TutienhoiDownloadedMovie,
+  TutienhoiDownloadPart,
+  useTutienhoiDownloadStore,
+} from '../store/useTutienhoiDownloadStore';
 import { MovieItem } from '../types/movie';
 import { formatBytes } from '../utils/format';
 import { getImageSrc } from '../utils/image';
@@ -139,7 +149,33 @@ export default function DownloadScreen() {
   const fbDownloads = useFbDownloadStore(state => state.fbDownloads);
   const retryFbDownload = useFbDownloadStore(state => state.retryFbDownload);
   const removeFbDownload = useFbDownloadStore(state => state.removeFbDownload);
-  const [activeTab, setActiveTab] = useState<'movie' | 'facebook'>('movie');
+
+  const tutienhoiMovies = useTutienhoiDownloadStore(state => state.movies);
+  const tutienhoiParts = useTutienhoiDownloadStore(state => state.parts);
+  const pauseTutienhoiPart = useTutienhoiDownloadStore(state => state.pausePart);
+  const resumeTutienhoiPart = useTutienhoiDownloadStore(state => state.resumePart);
+  const deleteTutienhoiPart = useTutienhoiDownloadStore(state => state.deletePart);
+  const deleteTutienhoiMovie = useTutienhoiDownloadStore(state => state.deleteMovie);
+
+  const [activeTab, setActiveTab] = useState<'movie' | 'tutienhoi' | 'facebook'>('movie');
+
+  const tutienhoiGroups = useMemo<TutienhoiMovieGroup[]>(() => {
+    return Object.values(tutienhoiMovies)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(m => {
+        const movieParts = Object.values(tutienhoiParts)
+          .filter(p => p.movieId === m.movieId)
+          .sort((a, b) => a.fromEp - b.fromEp);
+        const totalBytes = movieParts.reduce((acc, p) => acc + p.bytesWritten, 0);
+        return { movie: m, parts: movieParts, totalBytes };
+      })
+      .filter(g => g.parts.length > 0);
+  }, [tutienhoiMovies, tutienhoiParts]);
+
+  const tutienhoiPartCount = useMemo(
+    () => Object.keys(tutienhoiParts).length,
+    [tutienhoiParts],
+  );
 
   // Track collapsed movie slugs (by default all movie cards are expanded like the screenshot)
   const [collapsedSlugs, setCollapsedSlugs] = useState<Record<string, boolean>>(
@@ -224,6 +260,28 @@ export default function DownloadScreen() {
       return;
     }
 
+    if (activeTab === 'tutienhoi') {
+      showAppAlert(
+        'Xóa tất cả phim Tu Tiên',
+        'Toàn bộ các phần phim Tu Tiên đã tải và đang tải sẽ bị xóa sạch khỏi bộ nhớ máy. Bạn có chắc chắn không?',
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Xóa tất cả',
+            style: 'destructive',
+            onPress: () => {
+              Object.keys(useTutienhoiDownloadStore.getState().movies).forEach(
+                movieId => {
+                  deleteTutienhoiMovie(movieId);
+                },
+              );
+            },
+          },
+        ],
+      );
+      return;
+    }
+
     showAppAlert(
       'Xóa tất cả video tải về',
       'Toàn bộ các tập phim đã tải và đang tải sẽ bị xóa sạch khỏi bộ nhớ thiết bị. Bạn có chắc chắn không?',
@@ -238,7 +296,7 @@ export default function DownloadScreen() {
         },
       ],
     );
-  }, [activeTab, clearAllDownloads]);
+  }, [activeTab, clearAllDownloads, deleteTutienhoiMovie]);
 
   const handleGoExplore = useCallback(() => {
     navigation.navigate('Explore');
@@ -684,6 +742,79 @@ export default function DownloadScreen() {
     [handleDeleteFbItem, handlePlayFbVideo, handleRetryFbVideo, rs],
   );
 
+  const handlePlayTutienhoiPart = useCallback(
+    (part: TutienhoiDownloadPart) => {
+      navigation.navigate('TutienhoiPlayer', { partId: part.id });
+    },
+    [navigation],
+  );
+
+  const handleDeleteTutienhoiPart = useCallback(
+    (part: TutienhoiDownloadPart) => {
+      const epLabel =
+        part.fromEp === part.toEp
+          ? `Tập ${part.fromEp}`
+          : `Tập ${part.fromEp}–${part.toEp}`;
+      showAppAlert(
+        'Xóa phần phim',
+        `Xóa ${epLabel} (${part.voiceLabel}) khỏi bộ nhớ máy?`,
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Xóa',
+            style: 'destructive',
+            onPress: () => {
+              deleteTutienhoiPart(part.id);
+            },
+          },
+        ],
+      );
+    },
+    [deleteTutienhoiPart],
+  );
+
+  const handleDeleteTutienhoiMovie = useCallback(
+    (movie: TutienhoiDownloadedMovie) => {
+      showAppAlert(
+        'Xóa toàn bộ phim',
+        `Xóa tất cả các phần đã tải của "${movie.title}" khỏi máy?`,
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Xóa hết',
+            style: 'destructive',
+            onPress: () => {
+              deleteTutienhoiMovie(movie.movieId);
+            },
+          },
+        ],
+      );
+    },
+    [deleteTutienhoiMovie],
+  );
+
+  const renderTutienhoiItem = useCallback(
+    ({ item }: ListRenderItemInfo<TutienhoiMovieGroup>) => (
+      <TutienhoiMovieDownloadCard
+        group={item}
+        rs={rs}
+        onPlayPart={handlePlayTutienhoiPart}
+        onPausePart={pauseTutienhoiPart}
+        onResumePart={resumeTutienhoiPart}
+        onDeletePart={handleDeleteTutienhoiPart}
+        onDeleteMovie={handleDeleteTutienhoiMovie}
+      />
+    ),
+    [
+      handleDeleteTutienhoiMovie,
+      handleDeleteTutienhoiPart,
+      handlePlayTutienhoiPart,
+      pauseTutienhoiPart,
+      resumeTutienhoiPart,
+      rs,
+    ],
+  );
+
   const renderItemSeparator = useCallback(
     () => <View style={{ height: rs(14) }} />,
     [rs],
@@ -700,25 +831,41 @@ export default function DownloadScreen() {
   );
 
   const isMovieTab = activeTab === 'movie';
+  const isTutienhoiTab = activeTab === 'tutienhoi';
   const validFbDownloads = fbDownloads.filter(
     d => d.status === 'downloading' || (d.status === 'completed' && d.fileSize > 0),
   );
-  const currentCount = isMovieTab ? downloads.length : validFbDownloads.length;
+  const currentCount = isMovieTab
+    ? downloads.length
+    : isTutienhoiTab
+      ? tutienhoiPartCount
+      : validFbDownloads.length;
 
   return (
     <View style={styles.container}>
       <FlatList
-        data={isMovieTab ? (movieGroups as unknown[]) : (validFbDownloads as unknown[])}
+        data={
+          isMovieTab
+            ? (movieGroups as unknown[])
+            : isTutienhoiTab
+              ? (tutienhoiGroups as unknown[])
+              : (validFbDownloads as unknown[])
+        }
         keyExtractor={item => {
           if (isMovieTab) {
             return keyExtractor(item as MovieDownloadGroup);
+          }
+          if (isTutienhoiTab) {
+            return (item as TutienhoiMovieGroup).movie.movieId;
           }
           return (item as FbDownloadItem).id;
         }}
         renderItem={
           isMovieTab
             ? (renderGroupItem as unknown as (info: ListRenderItemInfo<unknown>) => React.ReactElement | null)
-            : (renderFbItem as unknown as (info: ListRenderItemInfo<unknown>) => React.ReactElement | null)
+            : isTutienhoiTab
+              ? (renderTutienhoiItem as unknown as (info: ListRenderItemInfo<unknown>) => React.ReactElement | null)
+              : (renderFbItem as unknown as (info: ListRenderItemInfo<unknown>) => React.ReactElement | null)
         }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={contentContainerStyle}
@@ -742,7 +889,11 @@ export default function DownloadScreen() {
                     ]}
                   >
                     <Text style={[styles.countBadgeText, { fontSize: rs(11) }]}>
-                      {isMovieTab ? `${currentCount} tập` : `${currentCount} video`}
+                      {isMovieTab
+                        ? `${currentCount} tập`
+                        : isTutienhoiTab
+                          ? `${currentCount} phần`
+                          : `${currentCount} video`}
                     </Text>
                   </View>
                 ) : null}
@@ -770,19 +921,39 @@ export default function DownloadScreen() {
               ) : null}
             </View>
 
-            {/* Tabs Switch: Phim & Facebook */}
+            {/* Tabs Switch: Phim | Tu Tiên | Facebook */}
             <View style={[styles.tabSegmentContainer, { borderRadius: rs(18), padding: rs(4) }]}>
               <Pressable
                 onPress={() => setActiveTab('movie')}
                 style={[
                   styles.tabSegmentBtn,
-                  { paddingVertical: rs(8), borderRadius: rs(14), gap: rs(6) },
+                  { paddingVertical: rs(8), borderRadius: rs(14), gap: rs(4) },
                   isMovieTab && styles.tabSegmentBtnActive,
                 ]}
               >
-                <Film color={isMovieTab ? '#FFFFFF' : COLORS.inkSoft} size={rs(15)} />
-                <Text style={[styles.tabSegmentText, isMovieTab && styles.tabSegmentTextActive, { fontSize: rs(13) }]}>
+                <Film color={isMovieTab ? '#FFFFFF' : COLORS.inkSoft} size={rs(14)} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.tabSegmentText, isMovieTab && styles.tabSegmentTextActive, { fontSize: rs(12) }]}
+                >
                   Phim ({downloads.length})
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setActiveTab('tutienhoi')}
+                style={[
+                  styles.tabSegmentBtn,
+                  { paddingVertical: rs(8), borderRadius: rs(14), gap: rs(4) },
+                  isTutienhoiTab && styles.tabSegmentBtnActive,
+                ]}
+              >
+                <Sparkles color={isTutienhoiTab ? '#FFFFFF' : COLORS.inkSoft} size={rs(14)} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.tabSegmentText, isTutienhoiTab && styles.tabSegmentTextActive, { fontSize: rs(12) }]}
+                >
+                  Tu Tiên ({tutienhoiPartCount})
                 </Text>
               </Pressable>
 
@@ -790,16 +961,45 @@ export default function DownloadScreen() {
                 onPress={() => setActiveTab('facebook')}
                 style={[
                   styles.tabSegmentBtn,
-                  { paddingVertical: rs(8), borderRadius: rs(14), gap: rs(6) },
-                  !isMovieTab && styles.tabSegmentBtnActive,
+                  { paddingVertical: rs(8), borderRadius: rs(14), gap: rs(4) },
+                  activeTab === 'facebook' && styles.tabSegmentBtnActive,
                 ]}
               >
-                <DownloadCloud color={!isMovieTab ? '#FFFFFF' : COLORS.inkSoft} size={rs(15)} />
-                <Text style={[styles.tabSegmentText, !isMovieTab && styles.tabSegmentTextActive, { fontSize: rs(13) }]}>
-                  Facebook ({validFbDownloads.length})
+                <DownloadCloud color={activeTab === 'facebook' ? '#FFFFFF' : COLORS.inkSoft} size={rs(14)} />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.tabSegmentText,
+                    activeTab === 'facebook' && styles.tabSegmentTextActive,
+                    { fontSize: rs(12) },
+                  ]}
+                >
+                  FB ({validFbDownloads.length})
                 </Text>
               </Pressable>
             </View>
+
+            {/* Quick action bar when on Tu Tiên tab and already has items */}
+            {isTutienhoiTab && tutienhoiGroups.length > 0 ? (
+              <Pressable
+                onPress={() => navigation.navigate('TutienhoiBrowser')}
+                style={[
+                  styles.exploreBtn,
+                  {
+                    marginTop: rs(12),
+                    height: rs(40),
+                    paddingHorizontal: rs(16),
+                    borderRadius: rs(16),
+                    gap: rs(6),
+                  },
+                ]}
+              >
+                <Compass color="#FFFFFF" size={rs(16)} />
+                <Text style={[styles.exploreBtnText, { fontSize: rs(13) }]}>
+                  Mở tutienhoi.com để tải thêm phim
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         }
         ListEmptyComponent={
@@ -852,6 +1052,57 @@ export default function DownloadScreen() {
                 <Compass color="#FFFFFF" size={rs(18)} />
                 <Text style={[styles.exploreBtnText, { fontSize: rs(14) }]}>
                   Khám phá ngay
+                </Text>
+              </Pressable>
+            </View>
+          ) : isTutienhoiTab ? (
+            <View
+              style={[
+                styles.emptyContainer,
+                {
+                  paddingVertical: rs(60),
+                  paddingHorizontal: rs(24),
+                  gap: rs(14),
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.emptyIconCircle,
+                  {
+                    width: rs(80),
+                    height: rs(80),
+                    borderRadius: rs(40),
+                  },
+                ]}
+              >
+                <Sparkles color={COLORS.primary} size={rs(38)} />
+              </View>
+
+              <Text style={[styles.emptyTitle, { fontSize: rs(18) }]}>
+                Chưa có phim Tu Tiên tải về
+              </Text>
+
+              <Text style={[styles.emptySubtitle, { fontSize: rs(13) }]}>
+                Tải phim từ tutienhoi.com về máy để xem bằng trình phát native siêu mượt, không bị giật lag như xem trên WebView!
+              </Text>
+
+              <Pressable
+                onPress={() => navigation.navigate('TutienhoiBrowser')}
+                style={[
+                  styles.exploreBtn,
+                  {
+                    marginTop: rs(8),
+                    height: rs(44),
+                    paddingHorizontal: rs(22),
+                    borderRadius: rs(22),
+                    gap: rs(8),
+                  },
+                ]}
+              >
+                <Compass color="#FFFFFF" size={rs(18)} />
+                <Text style={[styles.exploreBtnText, { fontSize: rs(14) }]}>
+                  Mở tutienhoi.com ngay
                 </Text>
               </Pressable>
             </View>

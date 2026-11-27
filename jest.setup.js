@@ -55,3 +55,16 @@ jest.mock('react-native-blob-util', () => {
   };
 });
 
+jest.mock('react-native-webview', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const MockWebView = React.forwardRef((props, ref) =>
+    React.createElement(View, { ...props, ref }),
+  );
+  return {
+    __esModule: true,
+    default: MockWebView,
+    WebView: MockWebView,
+  };
+});
+

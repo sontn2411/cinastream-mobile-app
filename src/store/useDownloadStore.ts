@@ -580,7 +580,7 @@ export const useDownloadStore = create<DownloadState>()(
               cancelAndDeleteHlsDownloadJob(t.id, t.directoryPath),
             ),
           );
-          await safeUnlink(BASE_DOWNLOAD_DIR);
+          await cleanupOrphanedDownloads(new Set(), new Set());
         },
 
         getDownloadItem: (

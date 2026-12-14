@@ -2,7 +2,11 @@ import ReactNativeBlobUtil from 'react-native-blob-util';
 import { MediaSegment } from './tutienhoiParser';
 import { LocalEpisodeInfo } from './partPlanner';
 import { excludeFromBackup } from './ttrgNative';
-import { sanitizeId, TUTIENHOI_BASE_DIR } from './tutienhoiConfig';
+import {
+  sanitizeId,
+  TUTIENHOI_BASE_DIR,
+  TUTIENHOI_CONFIG,
+} from './tutienhoiConfig';
 
 export type TutienhoiMode = 'dub' | 'vietsub';
 
@@ -205,7 +209,11 @@ export async function saveMoviePoster(
     const res = await ReactNativeBlobUtil.config({
       path: posterPath,
       overwrite: true,
-    }).fetch('GET', posterUrl);
+      timeout: 10000,
+    }).fetch('GET', posterUrl, {
+      'User-Agent': TUTIENHOI_CONFIG.DEFAULT_USER_AGENT,
+      Referer: `${TUTIENHOI_CONFIG.ORIGIN}/`,
+    });
     const status = res.info().status;
     if (status < 200 || status >= 300) {
       await ReactNativeBlobUtil.fs.unlink(posterPath).catch(() => {});

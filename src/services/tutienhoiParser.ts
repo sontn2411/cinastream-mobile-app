@@ -402,11 +402,13 @@ export function decodeSegmentToTs(bytes: Uint8Array): Uint8Array {
   let height = 0;
   let bitDepth = 8;
   let colorType = 2;
+  let pngEnd = -1;
   let totalIdat = 0;
   const idatChunks: Uint8Array[] = [];
 
   while (off + 8 <= bytes.length) {
     const len = view.getUint32(off, false);
+    if (off + 12 + len > bytes.length) break;
     const type = String.fromCharCode(
       bytes[off + 4],
       bytes[off + 5],
@@ -423,7 +425,23 @@ export function decodeSegmentToTs(bytes: Uint8Array): Uint8Array {
       totalIdat += len;
     }
     off += 12 + len;
-    if (type === 'IEND') break;
+    if (type === 'IEND') {
+      pngEnd = off;
+      break;
+    }
+  }
+
+  // Some segments use a 1x1 PNG stub (e.g. bitDepth=1, colorType=3) with raw MPEG-TS appended after IEND.
+  if (pngEnd >= 8 && pngEnd < bytes.length) {
+    const tailLen = bytes.length - pngEnd;
+    if (
+      (tailLen >= 376 &&
+        bytes[pngEnd] === 0x47 &&
+        bytes[pngEnd + 188] === 0x47) ||
+      (tailLen === 188 && bytes[pngEnd] === 0x47)
+    ) {
+      return bytes.subarray(pngEnd);
+    }
   }
 
   if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {

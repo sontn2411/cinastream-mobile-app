@@ -228,10 +228,6 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
         }
 
         await requestNotificationPermissionIfNeeded();
-        const localPosterUri = await saveMoviePoster(
-          movie.movieId,
-          movie.posterUrl,
-        );
 
         const nowIso = new Date().toISOString();
         set(state => {
@@ -242,9 +238,7 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
               title: movie.title,
               posterUrl: movie.posterUrl,
               localPosterUri:
-                localPosterUri ||
-                state.movies[movie.movieId]?.localPosterUri ||
-                null,
+                state.movies[movie.movieId]?.localPosterUri || null,
               pageUrl: movie.pageUrl,
               mediaVersion: movie.mediaVersion,
               episodes: movie.playback.episodes,
@@ -302,6 +296,30 @@ export const useTutienhoiDownloadStore = create<TutienhoiDownloadState>()(
 
           return { movies: updatedMovies, parts: updatedParts };
         });
+
+        // Download poster in the background so UI navigates immediately
+        if (movie.posterUrl) {
+          saveMoviePoster(movie.movieId, movie.posterUrl)
+            .then(localPosterUri => {
+              if (!localPosterUri) return;
+              set(state => {
+                const curMovie = state.movies[movie.movieId];
+                if (!curMovie || curMovie.localPosterUri === localPosterUri) {
+                  return state;
+                }
+                return {
+                  movies: {
+                    ...state.movies,
+                    [movie.movieId]: {
+                      ...curMovie,
+                      localPosterUri,
+                    },
+                  },
+                };
+              });
+            })
+            .catch(() => {});
+        }
 
         // Fire and forget queue processing
         get().processQueue();

@@ -36,6 +36,7 @@ object TtrgDecoder {
     var height = 0
     var bitDepth = 8
     var colorType = 2
+    var pngEnd = -1
     val idatOut = ByteArrayOutputStream(bytes.size)
 
     while (off.toLong() + 8L <= bytesSizeL) {
@@ -55,9 +56,20 @@ object TtrgDecoder {
       } else if (t0 == 'I' && t1 == 'D' && t2 == 'A' && t3 == 'T') {
         idatOut.write(bytes, off + 8, len)
       } else if (t0 == 'I' && t1 == 'E' && t2 == 'N' && t3 == 'D') {
+        pngEnd = off + 12 + len
         break
       }
       off += 12 + len
+    }
+
+    // Some segments use a 1x1 PNG stub (e.g. bitDepth=1, colorType=3) with raw MPEG-TS appended after IEND.
+    if (pngEnd in 8 until bytes.size) {
+      val tailLen = bytes.size - pngEnd
+      if ((tailLen >= 376 && bytes[pngEnd] == 0x47.toByte() && bytes[pngEnd + 188] == 0x47.toByte()) ||
+        (tailLen == 188 && bytes[pngEnd] == 0x47.toByte())
+      ) {
+        return bytes.copyOfRange(pngEnd, bytes.size)
+      }
     }
 
     if (width <= 0 || height <= 0 || bitDepth != 8 || (colorType != 2 && colorType != 6)) {

@@ -4,9 +4,11 @@ import {
   AppVersionInfo,
   AvailableUpdate,
   checkForAppUpdate,
+  cleanupUnusedCachedApks,
   downloadAndApplyOta,
   downloadAndInstallApk,
   getEffectiveAppVersion,
+  hasValidCachedApk,
   triggerInstallApk,
 } from '../services/appUpdater';
 import { useDialogStore } from './useDialogStore';
@@ -69,9 +71,18 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
     try {
       const { update, current } = await checkForAppUpdate();
+      let cachedApkPath: string | null = null;
+      if (update?.kind === 'apk') {
+        cachedApkPath = await hasValidCachedApk(update.info);
+      } else if (!update) {
+        cleanupUnusedCachedApks().catch(() => {});
+      }
+
       set({
         versionInfo: current,
         availableUpdate: update,
+        downloadedApkPath: cachedApkPath,
+        needsInstallPermission: false,
         showModal: Boolean(update),
         isChecking: false,
       });

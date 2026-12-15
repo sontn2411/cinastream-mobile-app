@@ -19,6 +19,7 @@ export const UpdateModal = memo(function UpdateModalComponent() {
   const showModal = useUpdaterStore(state => state.showModal);
   const availableUpdate = useUpdaterStore(state => state.availableUpdate);
   const isDownloading = useUpdaterStore(state => state.isDownloading);
+  const downloadedApkPath = useUpdaterStore(state => state.downloadedApkPath);
   const progress = useUpdaterStore(state => state.progress);
   const receivedBytes = useUpdaterStore(state => state.receivedBytes);
   const totalBytes = useUpdaterStore(state => state.totalBytes);
@@ -177,7 +178,11 @@ export const UpdateModal = memo(function UpdateModalComponent() {
             ) : null}
 
             <Pressable
-              onPress={needsInstallPermission ? retryInstallApk : startUpdate}
+              onPress={
+                needsInstallPermission || (!isOta && downloadedApkPath)
+                  ? retryInstallApk
+                  : startUpdate
+              }
               disabled={isDownloading}
               style={({ pressed }) => [
                 styles.primaryBtn,
@@ -194,7 +199,7 @@ export const UpdateModal = memo(function UpdateModalComponent() {
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <Text style={[styles.primaryBtnText, { fontSize: rs(14) }]}>
-                  {needsInstallPermission
+                  {needsInstallPermission || (!isOta && downloadedApkPath)
                     ? 'Cài đặt ngay'
                     : isOta
                       ? 'Cập nhật ngay'

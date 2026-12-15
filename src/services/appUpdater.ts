@@ -220,6 +220,58 @@ export async function downloadAndApplyOta(
   await NativeAppUpdater.restartApp();
 }
 
+export function getCachedApkPath(versionName: string): string {
+  const safeVer = versionName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${ReactNativeBlobUtil.fs.dirs.CacheDir}/updates/cinastream-${safeVer}.apk`;
+}
+
+export async function hasValidCachedApk(
+  apk: NativeUpdateInfo,
+): Promise<string | null> {
+  if (!NativeAppUpdater) return null;
+  const apkPath = getCachedApkPath(apk.versionName);
+  try {
+    if (!(await ReactNativeBlobUtil.fs.exists(apkPath))) {
+      return null;
+    }
+    const stat = await ReactNativeBlobUtil.fs.stat(apkPath);
+    if (!Number(stat.size)) {
+      await ReactNativeBlobUtil.fs.unlink(apkPath).catch(() => {});
+      return null;
+    }
+    if (apk.sha256) {
+      const actualHash = await NativeAppUpdater.sha256File(apkPath);
+      if (actualHash.toLowerCase() !== apk.sha256.trim().toLowerCase()) {
+        await ReactNativeBlobUtil.fs.unlink(apkPath).catch(() => {});
+        return null;
+      }
+    }
+    return apkPath;
+  } catch {
+    return null;
+  }
+}
+
+export async function cleanupUnusedCachedApks(
+  keepVersionName?: string,
+): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const updatesDir = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/updates`;
+  try {
+    if (!(await ReactNativeBlobUtil.fs.exists(updatesDir))) return;
+    const files = await ReactNativeBlobUtil.fs.ls(updatesDir);
+    const keepFile = keepVersionName
+      ? `cinastream-${keepVersionName.replace(/[^a-zA-Z0-9._-]/g, '_')}.apk`
+      : null;
+    for (const file of files) {
+      if (keepFile && file === keepFile) continue;
+      await ReactNativeBlobUtil.fs.unlink(`${updatesDir}/${file}`).catch(() => {});
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
 export async function downloadAndInstallApk(
   apk: NativeUpdateInfo,
   onProgress?: (pct: number, receivedBytes: number, totalBytes: number) => void,
@@ -232,10 +284,22 @@ export async function downloadAndInstallApk(
     throw new Error('Cập nhật APK chỉ hỗ trợ trên Android.');
   }
 
+  // Reuse already-downloaded APK (e.g., if Android restarted app after granting install permission)
+  const cachedPath = await hasValidCachedApk(apk);
+  if (cachedPath) {
+    onProgress?.(100, 1, 1);
+    const installRes = await NativeAppUpdater.installApk(cachedPath);
+    return {
+      filePath: cachedPath,
+      started: installRes.started,
+      needsPermission: installRes.needsPermission,
+    };
+  }
+
   const updatesDir = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/updates`;
   await ensureDir(updatesDir);
-  const safeVer = apk.versionName.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const apkPath = `${updatesDir}/cinastream-${safeVer}.apk`;
+  await cleanupUnusedCachedApks(apk.versionName);
+  const apkPath = getCachedApkPath(apk.versionName);
 
   if (await ReactNativeBlobUtil.fs.exists(apkPath)) {
     await ReactNativeBlobUtil.fs.unlink(apkPath).catch(() => {});

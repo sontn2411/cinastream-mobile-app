@@ -8,7 +8,10 @@ import {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppDialogModal } from './src/components/AppDialogModal';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
+import { UpdateModal } from './src/components/UpdateModal';
 import AppNavigator from './src/navigation/AppNavigator';
+import { markBundleBootSuccess } from './src/services/appUpdater';
+import { useUpdaterStore } from './src/store/useUpdaterStore';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,6 +33,15 @@ function App() {
     return () => sub.remove();
   }, []);
 
+  // Mark OTA bundle as stable and check for updates once on launch
+  useEffect(() => {
+    markBundleBootSuccess();
+    const timer = setTimeout(() => {
+      useUpdaterStore.getState().checkUpdate({ silent: true });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
@@ -41,6 +53,7 @@ function App() {
           />
           <AppNavigator />
           <AppDialogModal />
+          <UpdateModal />
         </SafeAreaProvider>
       </QueryClientProvider>
     </ErrorBoundary>

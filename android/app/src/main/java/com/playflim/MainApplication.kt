@@ -7,6 +7,8 @@ import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.playflim.ttrg.TtrgDownloaderPackage
+import com.playflim.updater.AppUpdaterPackage
+import com.playflim.updater.OtaBundleManager
 
 class MainApplication : Application(), ReactApplication {
 
@@ -17,7 +19,9 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // Packages that cannot be autolinked yet can be added manually here, for example:
           add(TtrgDownloaderPackage())
+          add(AppUpdaterPackage())
         },
+      jsBundleFilePath = OtaBundleManager.resolveJsBundleFilePath(applicationContext),
     )
   }
 

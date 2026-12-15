@@ -7,6 +7,7 @@
     "ios": "react-native run-ios",
     "build:apk": "cd android && gradlew assembleRelease",
     "build:apk-debug": "cd android && gradlew assembleDebug",
+    "build:ota": "node scripts/build-ota.js",
     "clean:android": "cd android && gradlew clean",
     "lint": "eslint .",
     "start": "react-native start",

@@ -71,7 +71,7 @@ export default function TutienhoiBrowserScreen({ navigation }: Props) {
   const [isSheetVisible, setIsSheetVisible] = useState(false);
 
   // Draggable floating button state (anchored at bottom-right)
-  const baseBottom = insets.bottom + rs(20);
+  const baseBottom = insets.bottom + rs(60);
   const baseRight = rs(16);
   const dragMargin = rs(12);
   const dragMetricsRef = useRef({

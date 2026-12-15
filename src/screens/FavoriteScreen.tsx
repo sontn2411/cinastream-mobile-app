@@ -129,12 +129,12 @@ export default function FavoriteScreen() {
       styles.contentContainer,
       {
         paddingTop: topOffset,
-        paddingBottom: rs(96),
+        paddingBottom: insets.bottom + rs(96),
         paddingHorizontal: horizontalPad,
         flexGrow: 1,
       },
     ],
-    [topOffset, rs, horizontalPad],
+    [topOffset, insets.bottom, rs, horizontalPad],
   );
 
   const columnWrapperStyle = useMemo(

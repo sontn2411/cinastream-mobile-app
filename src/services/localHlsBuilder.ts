@@ -59,6 +59,18 @@ export function getPartDir(movieId: string, variantKey: string): string {
   return `${getMovieDir(movieId)}/${sanitizeId(variantKey)}`;
 }
 
+async function ensureDir(dirPath: string): Promise<void> {
+  if (await ReactNativeBlobUtil.fs.exists(dirPath)) return;
+  try {
+    await ReactNativeBlobUtil.fs.mkdir(dirPath);
+  } catch (err) {
+    // Another concurrent operation (e.g., background poster download) may have created it
+    if (!(await ReactNativeBlobUtil.fs.exists(dirPath))) {
+      throw err;
+    }
+  }
+}
+
 export async function ensureBaseDownloadDirs(movieId: string, variantKey: string): Promise<{
   movieDir: string;
   partDir: string;
@@ -68,16 +80,12 @@ export async function ensureBaseDownloadDirs(movieId: string, variantKey: string
   const partDir = getPartDir(movieId, variantKey);
   const segmentsDir = `${partDir}/segments`;
 
-  if (!(await ReactNativeBlobUtil.fs.exists(TUTIENHOI_BASE_DIR))) {
-    await ReactNativeBlobUtil.fs.mkdir(TUTIENHOI_BASE_DIR);
-  }
+  await ensureDir(TUTIENHOI_BASE_DIR);
   const nomediaPath = `${TUTIENHOI_BASE_DIR}/.nomedia`;
   if (!(await ReactNativeBlobUtil.fs.exists(nomediaPath))) {
-    await ReactNativeBlobUtil.fs.writeFile(nomediaPath, '', 'utf8');
+    await ReactNativeBlobUtil.fs.writeFile(nomediaPath, '', 'utf8').catch(() => {});
   }
-  if (!(await ReactNativeBlobUtil.fs.exists(segmentsDir))) {
-    await ReactNativeBlobUtil.fs.mkdir(segmentsDir);
-  }
+  await ensureDir(segmentsDir);
   await excludeFromBackup(TUTIENHOI_BASE_DIR);
   return { movieDir, partDir, segmentsDir };
 }
@@ -199,9 +207,7 @@ export async function saveMoviePoster(
   if (!posterUrl) return null;
   try {
     const movieDir = getMovieDir(movieId);
-    if (!(await ReactNativeBlobUtil.fs.exists(movieDir))) {
-      await ReactNativeBlobUtil.fs.mkdir(movieDir);
-    }
+    await ensureDir(movieDir);
     const posterPath = `${movieDir}/poster.jpg`;
     if (await ReactNativeBlobUtil.fs.exists(posterPath)) {
       return `file://${posterPath}`;

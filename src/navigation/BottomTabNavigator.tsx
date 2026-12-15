@@ -4,11 +4,11 @@ import { BlurView } from '@react-native-community/blur';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Compass,
   Heart,
   Download,
-  DownloadCloud,
   Settings,
   Sparkles,
 } from 'lucide-react-native';
@@ -16,7 +16,7 @@ import { COLORS } from '../constants/colors';
 import ExploreScreen from '../screens/ExploreScreen';
 import FavoriteScreen from '../screens/FavoriteScreen';
 import DownloadScreen from '../screens/DownloadScreen';
-import FacebookDownloadScreen from '../screens/FacebookDownloadScreen';
+import SettingScreen from '../screens/SettingScreen';
 import { RootStackParamList } from './AppNavigator';
 import { useDownloadStore } from '../store/useDownloadStore';
 import { useFbDownloadStore } from '../store/useFbDownloadStore';
@@ -26,7 +26,7 @@ export type BottomTabParamList = {
   Explore: undefined;
   Favorite: undefined;
   Download: undefined;
-  Facebook: undefined;
+  SettingTab: undefined;
 };
 
 const Tab = createBottomTabNavigator<BottomTabParamList>();
@@ -130,6 +130,7 @@ function HeaderRightSetting() {
 
 export default function BottomTabNavigator() {
   const { rs } = useResponsive();
+  const insets = useSafeAreaInsets();
   const iconSize = rs(21);
   const activeMovieDownloads = useDownloadStore(
     state =>
@@ -163,10 +164,8 @@ export default function BottomTabNavigator() {
     [iconSize],
   );
 
-  const renderFacebookIcon = useCallback(
-    ({ color }: { color: string }) => (
-      <DownloadCloud color={color} size={iconSize} />
-    ),
+  const renderSettingIcon = useCallback(
+    ({ color }: { color: string }) => <Settings color={color} size={iconSize} />,
     [iconSize],
   );
 
@@ -186,7 +185,7 @@ export default function BottomTabNavigator() {
             height: rs(64),
             left: rs(14),
             right: rs(14),
-            bottom: rs(12),
+            bottom: insets.bottom + rs(12),
             borderRadius: rs(28),
             paddingTop: rs(6),
             paddingBottom: rs(8),
@@ -239,11 +238,11 @@ export default function BottomTabNavigator() {
         }}
       />
       <Tab.Screen
-        name="Facebook"
-        component={FacebookDownloadScreen}
+        name="SettingTab"
+        component={SettingScreen}
         options={{
-          tabBarLabel: 'Facebook',
-          tabBarIcon: renderFacebookIcon,
+          tabBarLabel: 'Cài đặt',
+          tabBarIcon: renderSettingIcon,
         }}
       />
     </Tab.Navigator>

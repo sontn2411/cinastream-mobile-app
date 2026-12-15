@@ -135,10 +135,10 @@ export default function ExploreScreen() {
   const contentContainerStyle = useMemo(
     () => ({
       paddingTop: topOffset,
-      paddingBottom: rs(96),
+      paddingBottom: insets.bottom + rs(96),
       paddingHorizontal: horizontalPad,
     }),
-    [topOffset, horizontalPad, rs],
+    [topOffset, horizontalPad, insets.bottom, rs],
   );
 
   const columnWrapperStyle = useMemo(

@@ -18,7 +18,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 object OtaBundleManager {
   private const val PREFS_NAME = "cinastream_ota_prefs"
@@ -279,6 +281,56 @@ class AppUpdaterModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(result)
     } catch (e: Exception) {
       promise.reject("INSTALL_APK_ERROR", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun extractZip(zipPath: String, destDir: String, promise: Promise) {
+    scope.launch {
+      try {
+        val normalizedZip = zipPath.removePrefix("file://")
+        val normalizedDest = destDir.removePrefix("file://")
+        val zipFile = File(normalizedZip)
+        if (!zipFile.exists()) {
+          promise.reject("ZIP_NOT_FOUND", "Zip file not found: $normalizedZip")
+          return@launch
+        }
+
+        val targetRoot = File(normalizedDest)
+        if (!targetRoot.exists()) {
+          targetRoot.mkdirs()
+        }
+        val canonicalRoot = targetRoot.canonicalPath + File.separator
+
+        ZipInputStream(FileInputStream(zipFile)).use { zis ->
+          var entry = zis.nextEntry
+          val buffer = ByteArray(8192)
+          while (entry != null) {
+            val outFile = File(targetRoot, entry.name)
+            val canonicalOut = outFile.canonicalPath
+            if (!canonicalOut.startsWith(canonicalRoot) && canonicalOut != targetRoot.canonicalPath) {
+              throw SecurityException("Invalid zip entry path: ${entry.name}")
+            }
+            if (entry.isDirectory) {
+              outFile.mkdirs()
+            } else {
+              outFile.parentFile?.mkdirs()
+              FileOutputStream(outFile).use { fos ->
+                var len = zis.read(buffer)
+                while (len > 0) {
+                  fos.write(buffer, 0, len)
+                  len = zis.read(buffer)
+                }
+              }
+            }
+            zis.closeEntry()
+            entry = zis.nextEntry
+          }
+        }
+        promise.resolve(true)
+      } catch (e: Exception) {
+        promise.reject("EXTRACT_ZIP_ERROR", e.message, e)
+      }
     }
   }
 }

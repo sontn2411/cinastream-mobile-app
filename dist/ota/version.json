@@ -1,0 +1,18 @@
+{
+  "native": {
+    "versionCode": 2,
+    "versionName": "1.0",
+    "apkUrl": "https://github.com/sontn2411/cinastream-mobile-app/releases/download/v1.0/cinastream-mobile-beta-v.1.0.apk",
+    "sha256": "48833d896805b35f3478eab403d9933a6cbb66236c7e0f7ca5f47137b9a9e60c",
+    "changelog": "Mo ta thay doi ban APK...",
+    "forceUpdate": false
+  },
+  "ota": {
+    "targetNativeVersionCode": 2,
+    "jsVersion": "1.1.0",
+    "bundleUrl": "https://github.com/sontn2411/cinastream-mobile-app/releases/download/ota-1.1.0/ota-bundle.zip",
+    "sha256": "461ea1941b1e8a8e3bcf166fa286d3639af1a6dcea55d831cf556080735e370f",
+    "changelog": "Mo ta thay doi ban JS...",
+    "forceUpdate": false
+  }
+}

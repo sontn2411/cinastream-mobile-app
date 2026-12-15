@@ -7,6 +7,6 @@
 export const UPDATE_MANIFEST_URL =
   'https://github.com/sontn2411/cinastream-mobile-app/releases/latest/download/version.json';
 
-export const CURRENT_JS_VERSION = '1.0.0';
+export const CURRENT_JS_VERSION = '1.1.0';
 
 export const UPDATE_CHECK_TIMEOUT_MS = 8000;

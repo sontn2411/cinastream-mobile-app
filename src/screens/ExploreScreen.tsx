@@ -151,6 +151,7 @@ export default function ExploreScreen() {
 
   return (
     <View style={styles.container}>
+      
       <FlatList
         key={`grid-${numColumns}`}
         data={movies}

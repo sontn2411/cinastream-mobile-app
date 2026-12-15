@@ -54,6 +54,7 @@ interface NativeAppUpdaterSpec {
     nativeVersionCode: number,
     jsVersion: string,
   ): Promise<boolean>;
+  extractZip(zipPath: string, destDir: string): Promise<boolean>;
   markBundleBootSuccess(): Promise<boolean>;
   restartApp(): Promise<boolean>;
   installApk(filePath: string): Promise<{
@@ -170,13 +171,15 @@ export async function downloadAndApplyOta(
   const otaDir = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/ota/${safeVersion}`;
   await ensureDir(otaDir);
   const bundlePath = `${otaDir}/index.android.bundle`;
+  const isZipPackage = ota.bundleUrl.toLowerCase().split('?')[0].endsWith('.zip');
+  const downloadPath = isZipPackage ? `${otaDir}/ota-bundle.zip` : bundlePath;
 
-  if (await ReactNativeBlobUtil.fs.exists(bundlePath)) {
-    await ReactNativeBlobUtil.fs.unlink(bundlePath).catch(() => {});
+  if (await ReactNativeBlobUtil.fs.exists(downloadPath)) {
+    await ReactNativeBlobUtil.fs.unlink(downloadPath).catch(() => {});
   }
 
   const task = ReactNativeBlobUtil.config({
-    path: bundlePath,
+    path: downloadPath,
     overwrite: true,
   }).fetch('GET', ota.bundleUrl);
 
@@ -190,14 +193,22 @@ export async function downloadAndApplyOta(
   const res = await task;
   const status = res.info().status;
   if (status < 200 || status >= 300) {
-    await ReactNativeBlobUtil.fs.unlink(bundlePath).catch(() => {});
+    await ReactNativeBlobUtil.fs.unlink(downloadPath).catch(() => {});
     throw new Error(`Tải bản cập nhật JS thất bại (HTTP ${status}).`);
   }
 
-  const actualHash = await NativeAppUpdater.sha256File(bundlePath);
+  const actualHash = await NativeAppUpdater.sha256File(downloadPath);
   if (actualHash.toLowerCase() !== ota.sha256.trim().toLowerCase()) {
-    await ReactNativeBlobUtil.fs.unlink(bundlePath).catch(() => {});
+    await ReactNativeBlobUtil.fs.unlink(downloadPath).catch(() => {});
     throw new Error('File cập nhật JS bị lỗi hoặc sai chữ ký SHA-256.');
+  }
+
+  if (isZipPackage) {
+    await NativeAppUpdater.extractZip(downloadPath, otaDir);
+    await ReactNativeBlobUtil.fs.unlink(downloadPath).catch(() => {});
+    if (!(await ReactNativeBlobUtil.fs.exists(bundlePath))) {
+      throw new Error('Gói cập nhật OTA không chứa file index.android.bundle.');
+    }
   }
 
   onProgress?.(100, 1, 1);
